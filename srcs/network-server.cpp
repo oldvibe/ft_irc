@@ -148,11 +148,6 @@ void NetworkServer::flush_pending_writes(unsigned int &clients_Pfds_index, int s
             }
             throw SendSyscallException();
         }
-        if (bytes_sent == 0)
-        {
-            disconnected_client(clients_Pfds_index, sockclient_fd);
-            return;
-        }
         sent += static_cast<size_t>(bytes_sent);
     }
 

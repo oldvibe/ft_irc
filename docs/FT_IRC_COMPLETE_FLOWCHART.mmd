@@ -1,0 +1,396 @@
+flowchart TB
+
+    subgraph SG_START["IRC Clients and Server Startup"]
+        direction LR
+        C_IRSSI["irssi"]:::note
+        C_HEX["HexChat"]:::note
+        C_NC["nc / Netcat"]:::note
+        C_TCP["TCP connection<br/>ordered byte stream"]:::network
+        S_EXEC["./ircserv port password"]:::network
+        S_ARGS{"Argument count, port and<br/>password valid?"}:::network
+        S_ARG_ERR["Print startup error<br/>and exit safely"]:::error
+        S_SOCKET["socket<br/>AF_INET and SOCK_STREAM"]:::network
+        S_REUSE["setsockopt<br/>SO_REUSEADDR"]:::network
+        S_NONBLOCK["fcntl<br/>O_NONBLOCK"]:::network
+        S_BIND["bind"]:::network
+        S_LISTEN["listen"]:::network
+        S_POLLFD["Create listening pollfd<br/>one process and one event loop"]:::network
+
+        C_IRSSI --> C_TCP
+        C_HEX --> C_TCP
+        C_NC --> C_TCP
+        C_TCP --> S_EXEC --> S_ARGS
+        S_ARGS -->|No| S_ARG_ERR
+        S_ARGS -->|Yes| S_SOCKET --> S_REUSE --> S_NONBLOCK --> S_BIND --> S_LISTEN --> S_POLLFD
+    end
+
+    subgraph SG_P1["Person 1 - Non-blocking Network Engine"]
+        direction TB
+        N_POLL["poll waits for events<br/>listening fd plus every client fd"]:::network
+        N_READY{"Which ready fd<br/>and revents?"}:::network
+        N_ACCEPT["Listening fd has POLLIN<br/>accept new connection"]:::network
+        N_CLIENT_NB["Set accepted client socket<br/>to O_NONBLOCK"]:::network
+        N_ADD["Create server-side Client<br/>and add fd to poll container"]:::network
+        N_CLIENT_EVENT{"Client revents?"}:::network
+        N_RECV["POLLIN<br/>recv into raw byte array"]:::network
+        N_RECV_RESULT{"recv result?"}:::network
+        N_EXACT["Pass client fd, raw pointer<br/>and exact bytes_readed count"]:::network
+        N_AGAIN["EAGAIN or EWOULDBLOCK<br/>nothing fatal; return to poll"]:::network
+        N_NET_FATAL["EOF, fatal recv error,<br/>POLLERR, POLLHUP or POLLNVAL"]:::error
+        N_NO_BLOCK["Never recv from a client unless poll<br/>reported it readable<br/>Never use one loop or thread per client"]:::note
+
+        S_POLLFD --> N_POLL --> N_READY
+        N_READY -->|Listening POLLIN| N_ACCEPT --> N_CLIENT_NB --> N_ADD --> N_POLL
+        N_READY -->|Client fd| N_CLIENT_EVENT
+        N_CLIENT_EVENT -->|POLLIN| N_RECV --> N_RECV_RESULT
+        N_RECV_RESULT -->|Bytes greater than zero| N_EXACT
+        N_RECV_RESULT -->|EAGAIN or EWOULDBLOCK| N_AGAIN --> N_POLL
+        N_RECV_RESULT -->|Zero or fatal error| N_NET_FATAL
+        N_CLIENT_EVENT -->|Error or hangup| N_NET_FATAL
+        N_POLL -.-> N_NO_BLOCK
+    end
+
+    subgraph SG_P2_BUFFER["Person 2 - IrcProtocol and Per-client Buffer Manager"]
+        direction TB
+        P_CONSUME["IrcProtocol::consume<br/>clientFd, data, length"]:::parser
+        P_LONG_LIVED["IrcProtocol is a long-lived Server member<br/>Never recreate it inside one recv call"]:::note
+        P_FD_STATE["Find or create ClientBuffer for this fd<br/>pending string<br/>discarding flag<br/>previous CR flag"]:::parser
+        P_BYTE_MORE{"More bytes in this<br/>recv chunk?"}:::parser
+        P_DISCARDING{"Currently discarding<br/>an oversized line?"}:::parser
+        P_SCAN_END{"Current bytes complete<br/>a CRLF delimiter?"}:::parser
+        P_RECOVER["Leave discard mode<br/>resume normal parsing"]:::success
+        P_KEEP_DISCARD["Update previous-CR state<br/>continue discarding safely"]:::parser
+        P_APPEND["Append exactly one byte<br/>to this fd pending string"]:::parser
+        P_HAS_CRLF{"Pending string ends<br/>with CRLF?"}:::parser
+        P_CAN_FIT{"Line can still fit in<br/>510 content bytes?"}:::parser
+        P_WAIT["Keep incomplete suffix untouched<br/>wait for the next recv"]:::parser
+        P_TOO_LONG["Clear pending bytes<br/>enter discard mode<br/>increment oversizedLines"]:::error
+        P_EXTRACT["Remove CRLF and extract<br/>one complete IRC line"]:::parser
+        P_EMPTY{"Complete line empty?"}:::parser
+        P_IGNORE_EMPTY["Silently ignore empty CRLF line"]:::parser
+        P_RESULT["IrcProtocolResult<br/>messages<br/>invalidLines<br/>oversizedLines"]:::parser
+        P_LIMIT_NOTE["IRC limit: 512 bytes including CRLF<br/>maximum content: 510 bytes"]:::note
+        P_SEPARATE_NOTE["One independent buffer per fd prevents<br/>commands from different clients mixing"]:::note
+
+        N_EXACT -.->|Person 1 to Person 2 boundary| P_CONSUME
+        P_CONSUME --> P_FD_STATE --> P_BYTE_MORE
+        P_CONSUME -.-> P_LONG_LIVED
+        P_FD_STATE -.-> P_SEPARATE_NOTE
+        P_BYTE_MORE -->|No| P_RESULT
+        P_BYTE_MORE -->|Yes| P_DISCARDING
+        P_DISCARDING -->|Yes| P_SCAN_END
+        P_SCAN_END -->|Yes| P_RECOVER --> P_BYTE_MORE
+        P_SCAN_END -->|No| P_KEEP_DISCARD --> P_BYTE_MORE
+        P_DISCARDING -->|No| P_APPEND --> P_HAS_CRLF
+        P_HAS_CRLF -->|No| P_CAN_FIT
+        P_CAN_FIT -->|Yes| P_WAIT --> P_BYTE_MORE
+        P_CAN_FIT -->|No| P_TOO_LONG --> P_BYTE_MORE
+        P_HAS_CRLF -->|Yes| P_EXTRACT --> P_EMPTY
+        P_EMPTY -->|Yes| P_IGNORE_EMPTY --> P_BYTE_MORE
+        P_CAN_FIT -.-> P_LIMIT_NOTE
+    end
+
+    subgraph SG_P2_PARSE["Person 2 - IRC Grammar Parser"]
+        direction TB
+        R_LINE["IrcParser receives one complete line<br/>without its CRLF delimiter"]:::parser
+        R_BASIC{"Length and bytes valid?<br/>No NUL, CR or LF inside line"}:::parser
+        R_PREFIX_Q{"First meaningful<br/>character is colon?"}:::parser
+        R_PREFIX["Extract prefix until first space<br/>remove leading colon"]:::parser
+        R_PREFIX_OK{"Prefix non-empty<br/>and well formed?"}:::parser
+        R_COMMAND["Read command token until<br/>space or end of line"]:::parser
+        R_COMMAND_OK{"Letters or exactly<br/>three digits?"}:::parser
+        R_UPPER["Normalize alphabetic command<br/>to uppercase ASCII"]:::parser
+        R_PARAM_MORE{"More parameter<br/>text remains?"}:::parser
+        R_PARAM_LIMIT{"Fewer than 15 parameters<br/>already stored?"}:::parser
+        R_TRAILING_Q{"Next parameter starts<br/>with colon?"}:::parser
+        R_MIDDLE["Store one middle parameter<br/>ends at next space"]:::parser
+        R_TRAILING["Remove first colon and store all<br/>remaining text as one trailing parameter"]:::parser
+        R_OK["IrcParseResult success<br/>IrcMessage prefix, command, parameters"]:::success
+        R_ADD["Append valid IrcMessage<br/>to protocol result messages"]:::parser
+        R_INVALID["IrcParseResult failure<br/>record IrcInvalidLine safely"]:::error
+        R_ERRORS["Parse errors<br/>empty line, line too long, invalid byte<br/>invalid prefix, missing or invalid command<br/>more than 15 parameters"]:::error
+        R_GRAMMAR["IRC grammar<br/>optional prefix - COMMAND - middle params<br/>optional colon plus trailing text - CRLF"]:::note
+        R_PREFIX_SECURITY["Prefix is syntax, not authentication<br/>Sender identity always comes from<br/>the Client associated with socket fd"]:::note
+        R_RESPONSIBILITY["Buffer reconstructs lines<br/>Parser extracts syntax<br/>Handlers validate semantics and state"]:::note
+
+        P_EMPTY -->|No| R_LINE --> R_BASIC
+        R_BASIC -->|Invalid| R_INVALID
+        R_BASIC -->|Valid| R_PREFIX_Q
+        R_PREFIX_Q -->|Yes| R_PREFIX --> R_PREFIX_OK
+        R_PREFIX_OK -->|No| R_INVALID
+        R_PREFIX_OK -->|Yes| R_COMMAND
+        R_PREFIX_Q -->|No| R_COMMAND
+        R_COMMAND --> R_COMMAND_OK
+        R_COMMAND_OK -->|No| R_INVALID
+        R_COMMAND_OK -->|Yes| R_UPPER --> R_PARAM_MORE
+        R_PARAM_MORE -->|No| R_OK
+        R_PARAM_MORE -->|Yes| R_PARAM_LIMIT
+        R_PARAM_LIMIT -->|No| R_INVALID
+        R_PARAM_LIMIT -->|Yes| R_TRAILING_Q
+        R_TRAILING_Q -->|No| R_MIDDLE --> R_PARAM_MORE
+        R_TRAILING_Q -->|Yes| R_TRAILING --> R_OK
+        R_INVALID --> R_ERRORS --> P_BYTE_MORE
+        R_OK --> R_ADD --> P_BYTE_MORE
+        R_LINE -.-> R_GRAMMAR
+        R_PREFIX -.-> R_PREFIX_SECURITY
+        R_OK -.-> R_RESPONSIBILITY
+    end
+
+    subgraph SG_EXAMPLES["TCP Fragmentation and Parser Examples"]
+        direction LR
+        E_FRAGMENT["Fragmented command<br/>recv 1: PRIVMSG #room :hel<br/>recv 2: lo world plus CRLF<br/>wait, combine and execute once"]:::note
+        E_MULTI["Several commands in one recv<br/>NICK yassin CRLF<br/>USER yassin 0 * :Yassin CRLF<br/>extract and dispatch both in order"]:::note
+        E_MIXED["Complete plus partial<br/>JOIN #42 CRLF PRIVMSG #42 :hel<br/>dispatch JOIN and retain PRIVMSG tail"]:::note
+        E_BYTE["One byte at a time<br/>P then R then I and so on<br/>execute only after final LF"]:::note
+        E_TRAIL["Trailing parameter example<br/>PRIVMSG #general :hello everyone<br/>parameter 0 = #general<br/>parameter 1 = hello everyone"]:::note
+        E_TRANSFORM["End-to-end transformation<br/>raw bytes: PRIVMSG #general :hello everyone plus CRLF<br/>line: PRIVMSG #general :hello everyone<br/>command: PRIVMSG<br/>two parameters<br/>dispatcher: handlePrivmsg"]:::note
+
+        P_FD_STATE -.-> E_FRAGMENT
+        P_EXTRACT -.-> E_MULTI
+        P_EXTRACT -.-> E_MIXED
+        P_HAS_CRLF -.-> E_BYTE
+        R_TRAILING -.-> E_TRAIL
+        R_OK -.-> E_TRANSFORM
+    end
+
+    subgraph SG_DISPATCH["Person 2 - Typed Command Dispatcher"]
+        direction TB
+        D_BATCH{"More parsed messages<br/>in this consume result?"}:::dispatch
+        D_MAP["CommandDispatcher Receiver/Client template<br/>map uppercase command to member-function handler"]:::dispatch
+        D_BIND["Startup bindings<br/>PASS NICK USER PING PONG QUIT<br/>JOIN PART PRIVMSG NOTICE TOPIC<br/>INVITE KICK MODE"]:::dispatch
+        D_FOUND{"Registered handler<br/>found?"}:::dispatch
+        D_CALL["Invoke handler with server-side Client<br/>and const IrcMessage reference"]:::dispatch
+        D_UNKNOWN["421 ERR_UNKNOWNCOMMAND<br/>unknown input cannot crash dispatcher"]:::error
+        D_NEXT["Finish this command<br/>continue batch in original order"]:::dispatch
+        D_SCOPE["Dispatcher routes only<br/>It does not implement channel,<br/>permission or registration rules"]:::note
+
+        P_RESULT --> D_BATCH
+        D_BATCH -->|No| N_POLL
+        D_BATCH -->|Yes| D_MAP --> D_FOUND
+        D_BIND -.-> D_MAP
+        D_FOUND -->|No| D_UNKNOWN
+        D_FOUND -->|Yes| D_CALL
+        D_CALL -.-> D_SCOPE
+    end
+
+    subgraph SG_STATE["Person 3 - Server-side Client and Channel State"]
+        direction LR
+        ST_CLIENT["Client state<br/>fd, nickname, username, real name<br/>host, passwordAccepted, registered<br/>joined channels, invitations, disconnect state"]:::business
+        ST_CHANNEL["Channel state<br/>name, members, operators, topic<br/>invite list, key, user limit and modes"]:::business
+        ST_MODES["Required channel modes<br/>i invite-only<br/>t operator-only topic<br/>k key<br/>o operator<br/>l user limit"]:::business
+        ST_IDENTITY["fd identifies the connection<br/>nickname identifies the IRC user<br/>after successful registration"]:::note
+
+        ST_CLIENT -.-> ST_CHANNEL
+        ST_CHANNEL --> ST_MODES
+        ST_CLIENT -.-> ST_IDENTITY
+    end
+
+    subgraph SG_REG["Person 3 - Registration State Machine"]
+        direction TB
+        B_FAMILY{"Command family?"}:::business
+        REG_ROUTE{"PASS, NICK<br/>or USER?"}:::dispatch
+        REG_PASS["PASS<br/>require parameter<br/>compare server password<br/>reject invalid repeated use"]:::dispatch
+        REG_PASS_OK{"Password correct?"}:::dispatch
+        REG_PASS_STORE["Set passwordAccepted"]:::success
+        REG_NICK["NICK<br/>require valid unique nickname<br/>store it or broadcast valid later change"]:::dispatch
+        REG_NICK_OK{"Nickname valid<br/>and available?"}:::dispatch
+        REG_NICK_STORE["Store nickname"]:::success
+        REG_USER["USER<br/>require all fields<br/>store username and trailing real name<br/>prevent repeated registration"]:::dispatch
+        REG_USER_OK{"USER parameters<br/>valid?"}:::dispatch
+        REG_USER_STORE["Store username and real name"]:::success
+        REG_COMPLETE{"Password accepted AND nickname set<br/>AND username set?"}:::dispatch
+        REG_WELCOME["Mark registered<br/>queue 001, 002, 003 and 004<br/>plus MOTD replies if implemented"]:::success
+        REG_WAIT["Registration still incomplete<br/>wait for remaining commands"]:::dispatch
+        REG_ERRORS["Registration errors<br/>431 no nickname given<br/>432 erroneous nickname<br/>433 nickname in use<br/>461 need more params<br/>462 already registered<br/>464 password mismatch"]:::error
+        REG_REQUIRED{"Command requires<br/>registration?"}:::business
+        REG_IS_REGISTERED{"Client registered?"}:::business
+        REG_451["451 ERR_NOTREGISTERED"]:::error
+
+        D_CALL -.->|Person 2 to Person 3 boundary| B_FAMILY
+        B_FAMILY -->|Registration| REG_ROUTE
+        REG_ROUTE -->|PASS| REG_PASS --> REG_PASS_OK
+        REG_PASS_OK -->|Yes| REG_PASS_STORE --> REG_COMPLETE
+        REG_PASS_OK -->|No| REG_ERRORS
+        REG_ROUTE -->|NICK| REG_NICK --> REG_NICK_OK
+        REG_NICK_OK -->|Yes| REG_NICK_STORE --> REG_COMPLETE
+        REG_NICK_OK -->|No| REG_ERRORS
+        REG_ROUTE -->|USER| REG_USER --> REG_USER_OK
+        REG_USER_OK -->|Yes| REG_USER_STORE --> REG_COMPLETE
+        REG_USER_OK -->|No| REG_ERRORS
+        REG_COMPLETE -->|Yes| REG_WELCOME
+        REG_COMPLETE -->|No| REG_WAIT --> D_NEXT
+        B_FAMILY -->|State-changing command| REG_REQUIRED --> REG_IS_REGISTERED
+        REG_IS_REGISTERED -->|No| REG_451
+        REG_IS_REGISTERED -->|Yes| CMD_ROUTE
+        B_FAMILY -->|PING or PONG| PING_HANDLE
+        B_FAMILY -->|QUIT| X_START
+        B_FAMILY -.-> ST_CLIENT
+    end
+
+    subgraph SG_COMMANDS["Person 3 - IRC Command Business Logic"]
+        direction TB
+        CMD_ROUTE{"Registered command?"}:::business
+        JOIN_CHECK["JOIN checks<br/>parameters and channel name<br/>invite-only, invitation, key and limit<br/>already joined state"]:::business
+        JOIN_OK["Create missing channel if valid<br/>first member becomes operator<br/>add membership, broadcast JOIN<br/>send topic and names list"]:::success
+        JOIN_ERR["JOIN errors<br/>403 no such channel<br/>405 too many channels if implemented<br/>471 channel full<br/>473 invite only<br/>475 bad channel key"]:::error
+        MSG_CHECK["PRIVMSG checks<br/>recipient and non-empty text<br/>preserve complete trailing parameter"]:::business
+        MSG_TARGET{"Nickname or<br/>channel target?"}:::business
+        MSG_USER["Find recipient nickname<br/>queue direct PRIVMSG"]:::success
+        MSG_CHANNEL["Find channel and verify permission<br/>broadcast to other relevant members"]:::success
+        MSG_ERR["PRIVMSG errors<br/>401 no such nick<br/>403 no such channel<br/>404 cannot send to channel<br/>411 no recipient<br/>412 no text to send"]:::error
+        TOPIC_KIND{"TOPIC query or<br/>topic change?"}:::business
+        TOPIC_QUERY["Return 331 no topic<br/>or 332 current topic"]:::success
+        TOPIC_SET["Verify membership and +t privilege<br/>update topic and broadcast"]:::success
+        TOPIC_ERR["TOPIC errors<br/>442 not on channel<br/>482 operator privilege needed"]:::error
+        INVITE_CHECK["INVITE checks<br/>target and channel exist<br/>inviter membership and privilege<br/>target not already a member"]:::business
+        INVITE_OK["Add invitation<br/>send INVITE to target<br/>send 341 RPL_INVITING"]:::success
+        INVITE_ERR["INVITE errors<br/>401, 403, 442, 443 or 482"]:::error
+        KICK_CHECK["KICK checks<br/>channel and target exist<br/>sender member and operator<br/>target member"]:::business
+        KICK_OK["Broadcast KICK with optional reason<br/>remove target membership<br/>delete empty channel if required"]:::success
+        KICK_ERR["KICK errors<br/>403, 441, 442 or 482"]:::error
+        MODE_CHECK["MODE checks<br/>channel and operator privilege<br/>read plus or minus<br/>process mode characters in order"]:::business
+        MODE_KIND["i invite-only<br/>t restricted topic<br/>k key with parameter when adding<br/>o operator with nickname<br/>l positive limit when adding"]:::business
+        MODE_OK["Consume only required parameters<br/>update valid mode state<br/>broadcast successful changes"]:::success
+        MODE_ERR["MODE errors<br/>441 user not in channel<br/>461 need more parameters<br/>472 unknown mode<br/>482 operator privilege needed<br/>reject invalid limit safely"]:::error
+        PART_CHECK["PART checks<br/>channel exists and client is member<br/>preserve optional reason"]:::business
+        PART_OK["Broadcast PART<br/>remove both membership references<br/>delete empty channel if required"]:::success
+        NOTICE_HANDLE["NOTICE if implemented<br/>route like a message without creating<br/>automatic error replies"]:::business
+        PING_HANDLE["PING<br/>preserve token and queue PONG<br/>PONG updates connection state if needed"]:::business
+        CMD_SUCCESS["Successful state update,<br/>direct reply or broadcast"]:::success
+        CMD_ERROR["Semantic validation failed<br/>choose appropriate IRC numeric"]:::error
+
+        CMD_ROUTE -->|JOIN| JOIN_CHECK
+        JOIN_CHECK -->|Allowed| JOIN_OK --> CMD_SUCCESS
+        JOIN_CHECK -->|Rejected| JOIN_ERR --> CMD_ERROR
+        CMD_ROUTE -->|PRIVMSG| MSG_CHECK
+        MSG_CHECK -->|Valid| MSG_TARGET
+        MSG_TARGET -->|Nickname| MSG_USER --> CMD_SUCCESS
+        MSG_TARGET -->|Channel| MSG_CHANNEL --> CMD_SUCCESS
+        MSG_CHECK -->|Invalid| MSG_ERR --> CMD_ERROR
+        MSG_TARGET -->|Missing target| MSG_ERR
+        CMD_ROUTE -->|TOPIC| TOPIC_KIND
+        TOPIC_KIND -->|Query| TOPIC_QUERY --> CMD_SUCCESS
+        TOPIC_KIND -->|Change allowed| TOPIC_SET --> CMD_SUCCESS
+        TOPIC_KIND -->|Rejected| TOPIC_ERR --> CMD_ERROR
+        CMD_ROUTE -->|INVITE| INVITE_CHECK
+        INVITE_CHECK -->|Allowed| INVITE_OK --> CMD_SUCCESS
+        INVITE_CHECK -->|Rejected| INVITE_ERR --> CMD_ERROR
+        CMD_ROUTE -->|KICK| KICK_CHECK
+        KICK_CHECK -->|Allowed| KICK_OK --> CMD_SUCCESS
+        KICK_CHECK -->|Rejected| KICK_ERR --> CMD_ERROR
+        CMD_ROUTE -->|MODE| MODE_CHECK --> MODE_KIND
+        MODE_KIND -->|Valid| MODE_OK --> CMD_SUCCESS
+        MODE_KIND -->|Invalid| MODE_ERR --> CMD_ERROR
+        CMD_ROUTE -->|PART| PART_CHECK
+        PART_CHECK -->|Allowed| PART_OK --> CMD_SUCCESS
+        PART_CHECK -->|Rejected| CMD_ERROR
+        CMD_ROUTE -->|NOTICE| NOTICE_HANDLE --> CMD_SUCCESS
+        PING_HANDLE --> CMD_SUCCESS
+        CMD_ROUTE -.-> ST_CHANNEL
+        MODE_KIND -.-> ST_MODES
+    end
+
+    subgraph SG_OUTPUT["Reply Formatting and Non-blocking Output"]
+        direction TB
+        O_FORMAT["Format IRC bytes<br/>server or client prefix<br/>command or numeric, parameters,<br/>optional trailing text and final CRLF"]:::output
+        O_QUEUE["Append bytes to each recipient<br/>per-client output queue<br/>enable POLLOUT"]:::output
+        O_SEND["poll reports POLLOUT<br/>send available queued bytes"]:::network
+        O_SEND_RESULT{"send result?"}:::network
+        O_ERASE["Erase only bytes actually sent"]:::output
+        O_EMPTY{"Output queue empty?"}:::output
+        O_DISABLE["Disable POLLOUT"]:::output
+        O_KEEP["Partial send, EAGAIN or EWOULDBLOCK<br/>retain unsent suffix for next POLLOUT"]:::output
+        O_FATAL["Fatal send error"]:::error
+        O_SYMMETRY["Input: bytes to buffer to lines to message<br/>Output: handler to formatted bytes<br/>to queue to partial send"]:::note
+
+        D_UNKNOWN --> O_FORMAT
+        REG_ERRORS --> O_FORMAT
+        REG_451 --> O_FORMAT
+        REG_WELCOME --> O_FORMAT
+        CMD_SUCCESS --> O_FORMAT
+        CMD_ERROR --> O_FORMAT
+        O_FORMAT --> O_QUEUE --> D_NEXT
+        D_NEXT --> D_BATCH
+        N_CLIENT_EVENT -->|POLLOUT| O_SEND --> O_SEND_RESULT
+        O_SEND_RESULT -->|Bytes sent| O_ERASE --> O_EMPTY
+        O_EMPTY -->|Yes| O_DISABLE --> N_POLL
+        O_EMPTY -->|No| O_KEEP --> N_POLL
+        O_SEND_RESULT -->|EAGAIN or EWOULDBLOCK| O_KEEP
+        O_SEND_RESULT -->|Fatal| O_FATAL
+        O_FORMAT -.-> O_SYMMETRY
+    end
+
+    subgraph SG_CLEANUP["Centralized QUIT and Disconnection Cleanup"]
+        direction TB
+        X_START["Enter one cleanup path<br/>explicit QUIT, EOF, socket error,<br/>POLLHUP, POLLERR or POLLNVAL"]:::cleanup
+        X_QUIT["Choose quit reason and broadcast QUIT<br/>once to affected users"]:::cleanup
+        X_CHANNELS["Remove client from every channel<br/>operators and invite references<br/>delete empty channels if required"]:::cleanup
+        X_PROTOCOL["IrcProtocol::removeClient fd<br/>erase incomplete input buffer"]:::cleanup
+        X_OUTPUT["Erase pending output queue"]:::cleanup
+        X_POLL["Remove fd from poll container"]:::cleanup
+        X_CLOSE["Close fd exactly once<br/>destroy Client safely"]:::cleanup
+        X_CONTINUE["Continue serving every<br/>other connected client"]:::success
+
+        N_NET_FATAL --> X_START
+        O_FATAL --> X_START
+        X_START --> X_QUIT --> X_CHANNELS --> X_PROTOCOL --> X_OUTPUT --> X_POLL --> X_CLOSE --> X_CONTINUE --> N_POLL
+    end
+
+    subgraph SG_CORRECTION["Correction-ready Questions and Safety Principles"]
+        direction LR
+        Q_TCP["Why can recv split or combine commands?<br/>TCP preserves order but not IRC boundaries"]:::note
+        Q_CRLF["Why CRLF?<br/>It is the IRC application-message delimiter<br/>No execution before the complete delimiter"]:::note
+        Q_TRAILING["Why is hello world one parameter?<br/>A leading colon makes all remaining text<br/>one trailing parameter"]:::note
+        Q_SYNTAX["Syntax versus semantics<br/>Parser checks structure<br/>handlers check registration, state and permission"]:::note
+        Q_QUEUE["Why queue output?<br/>Non-blocking send can be partial<br/>or return EAGAIN"]:::note
+        Q_LOCAL["Does localhost affect parsing?<br/>No; it selects a network destination<br/>parsing begins after bytes arrive"]:::note
+        Q_MALFORMED["Malformed input affects only its sender<br/>never index missing parameters<br/>never crash the event loop"]:::note
+        Q_CLEAN["Disconnect in many channels?<br/>central cleanup removes every membership<br/>and stale reference safely"]:::note
+        Q_REQUIRED["Required examples<br/>PASS, NICK, USER, JOIN, PRIVMSG<br/>TOPIC, INVITE, MODE, KICK, PART and QUIT"]:::note
+
+        P_CONSUME -.-> Q_TCP
+        P_HAS_CRLF -.-> Q_CRLF
+        R_TRAILING -.-> Q_TRAILING
+        R_RESPONSIBILITY -.-> Q_SYNTAX
+        O_KEEP -.-> Q_QUEUE
+        C_TCP -.-> Q_LOCAL
+        R_INVALID -.-> Q_MALFORMED
+        X_CHANNELS -.-> Q_CLEAN
+        CMD_ROUTE -.-> Q_REQUIRED
+    end
+
+    subgraph SG_LEGEND["Legend"]
+        direction LR
+        L_NET["Blue: networking and poll"]:::network
+        L_PARSE["Orange: protocol, buffer and parser"]:::parser
+        L_DISPATCH["Purple: dispatch and registration"]:::dispatch
+        L_BUSINESS["Green: business logic and valid state"]:::business
+        L_OUTPUT["Pink: replies and output queues"]:::output
+        L_ERROR["Red: errors and rejection"]:::error
+        L_CLEAN["Gray: cleanup"]:::cleanup
+        L_NOTE["Neutral: explanations and examples"]:::note
+
+        L_NET -.-> L_PARSE -.-> L_DISPATCH -.-> L_BUSINESS -.-> L_OUTPUT -.-> L_ERROR -.-> L_CLEAN -.-> L_NOTE
+    end
+
+    Q_REQUIRED -.-> L_NET
+
+    style SG_P1 fill:#eff6ff,stroke:#2563eb,stroke-width:2px
+    style SG_P2_BUFFER fill:#fffbeb,stroke:#d97706,stroke-width:3px
+    style SG_P2_PARSE fill:#fffbeb,stroke:#d97706,stroke-width:3px
+    style SG_DISPATCH fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px
+    style SG_REG fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px
+    style SG_STATE fill:#f0fdf4,stroke:#16a34a,stroke-width:2px
+    style SG_COMMANDS fill:#f0fdf4,stroke:#16a34a,stroke-width:2px
+    style SG_OUTPUT fill:#fdf2f8,stroke:#db2777,stroke-width:2px
+    style SG_CLEANUP fill:#f3f4f6,stroke:#4b5563,stroke-width:2px
+
+    classDef network fill:#dbeafe,stroke:#2563eb,color:#111827,stroke-width:2px;
+    classDef parser fill:#fef3c7,stroke:#d97706,color:#111827,stroke-width:2px;
+    classDef dispatch fill:#ede9fe,stroke:#7c3aed,color:#111827,stroke-width:2px;
+    classDef business fill:#dcfce7,stroke:#16a34a,color:#111827,stroke-width:2px;
+    classDef success fill:#bbf7d0,stroke:#15803d,color:#111827,stroke-width:2px;
+    classDef output fill:#fce7f3,stroke:#db2777,color:#111827,stroke-width:2px;
+    classDef error fill:#fee2e2,stroke:#dc2626,color:#111827,stroke-width:2px;
+    classDef cleanup fill:#e5e7eb,stroke:#4b5563,color:#111827,stroke-width:2px;
+    classDef note fill:#ffffff,stroke:#64748b,color:#111827,stroke-width:1px,stroke-dasharray:5 5;

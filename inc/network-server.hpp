@@ -16,6 +16,7 @@
 #include <arpa/inet.h> // use for specified address manualy and human readable ip address -> to remove
 #include <cstring>
 #include <fcntl.h> // for macOS
+#include <cstdlib>
 
 #define BACKLOG 15
 #define readsize 4096

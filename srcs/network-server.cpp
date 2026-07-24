@@ -137,9 +137,9 @@ bool NetworkServer::process_existing_client(unsigned int &Poll_Fds_Index, int so
         buffer[bytes_readed] = '\0';
 
     // for testing, uncomment those two lines below : the first for debuging the second for sending the response
-    std::cout << "the size is: " << bytes_readed << " the value: " << buffer << std::endl;
-    std::string str = "you are welcome\r\n";
-    send_response(sockclient_fd, str);
+    // std::cout << "the size is: " << bytes_readed << " the value: " << buffer << std::endl;
+    // std::string str = "you are welcome\r\n";
+    // send_response(sockclient_fd, str);
 
     // for yassine this below is the function name to use
     // the arguments given are the buffer which is the bytes readed from the packet arrived (message)

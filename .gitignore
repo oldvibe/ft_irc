@@ -1,0 +1,4 @@
+ircserv
+*.o
+tests/parser_tests
+.DS_Store

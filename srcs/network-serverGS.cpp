@@ -9,7 +9,7 @@ void NetworkServer::SetServerInfosStruct(void)
     /* use inet_addr (allowed) instead of inet_pton for compatibility */
     // server_infos.sin_addr.s_addr = inet_addr("193.168.100.39");
     // server_infos.sin_addr.s_addr = inet_addr("0.0.0.0");
-    server_infos.sin_addr.s_addr = INADDR_ANY;
+    server_infos.sin_addr.s_addr = htonl(INADDR_ANY);
     server_infos_len = sizeof(server_infos);
 }
 

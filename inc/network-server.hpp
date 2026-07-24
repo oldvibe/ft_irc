@@ -1,5 +1,5 @@
-#ifndef __NETWORK_SERVER__
-#define __NETWORK_SERVER__
+#ifndef NETWORK_SERVER_HPP
+#define NETWORK_SERVER_HPP
 
 #include <iostream>
 #include <fstream>
@@ -11,13 +11,17 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-// #include <sys/epoll.h>
+#include <cstdlib>
 #include <poll.h>
 #include <arpa/inet.h> // use for specified address manualy and human readable ip address -> to remove
 #include <cstring>
-#include <fcntl.h> // for macOS
+#include <fcntl.h>
+#include <ctime>
+#include <csignal>
+#include <vector>
 
 #define BACKLOG 15
+#define MAX_CLIENTS 1024
 #define readsize 4096
 
 class NetworkServer
@@ -27,37 +31,38 @@ private:
     socklen_t server_infos_len;
     struct sockaddr_in client_infos;
     socklen_t client_infos_len;
-    // map data struct
     std::map<int, std::string> usersXinfos;
     std::map<int, std::string> pending_writes;
-    // those two vars below are for the poll()
-    pollfd clients_Pfds[BACKLOG];
-    nfds_t clients_Pfds_counter;
-    int main_socket_fd;
+    std::vector<pollfd> Clients_Poll_Fds;
+    int Listening_Socket_Fd;
     int port;
     std::string password;
 
 public:
     NetworkServer(char **argv);
-    // ~NetworkServer();
+    ~NetworkServer();
+    static volatile sig_atomic_t stop_signal;
 
     // setters
     void SetServerInfosStruct(void);
 
     // getters
     int GetPort(void) const;
+    void get_stopsignal(int x);
     std::string GetPassword(void) const;
 
     // methods
     void parse_input(char **argv);
     void server_socket(void);
+    void print_logs(int client_fd, int flag);
     void poll_clients(void);
     void check_revents(void);
-    void flush_pending_writes(unsigned int &clients_Pfds_index, int sockclient_fd);
-    void send_response(int sockclient_fd, std::string response);
-    void disconnected_client(unsigned int &clients_Pfds_index, int sockclient_fd);
+    void Poll_Vector_Insert(int socket_fd);
+    void flush_pending_writes(unsigned int &Poll_Fds_Index, int sockclient_fd);
+    void send_response(int sockclient_fd, const std::string &response);
+    void disconnected_client(unsigned int &Poll_Fds_Index, int sockclient_fd);
     void process_new_client(void);
-    void process_existing_client(unsigned int &clients_Pfds_index, int sockclient_fd);
+    bool process_existing_client(unsigned int &Poll_Fds_Index, int sockclient_fd);
 
     class ArgumentNumberException : public std::exception
     {
@@ -170,5 +175,7 @@ public:
         }
     };
 };
+
+void signal_setup();
 
 #endif

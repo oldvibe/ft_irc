@@ -2,6 +2,32 @@
 #include "Client.hpp"
 #include <sstream>
 
+namespace
+{
+char ircFoldChar(char value)
+{
+    if (value >= 'A' && value <= 'Z')
+        return static_cast<char>(value - 'A' + 'a');
+    if (value == '[') return '{';
+    if (value == ']') return '}';
+    if (value == '\\') return '|';
+    if (value == '^') return '~';
+    return value;
+}
+
+bool ircNamesEqual(const std::string &left, const std::string &right)
+{
+    if (left.size() != right.size())
+        return false;
+    for (std::string::size_type i = 0; i < left.size(); ++i)
+    {
+        if (ircFoldChar(left[i]) != ircFoldChar(right[i]))
+            return false;
+    }
+    return true;
+}
+}
+
 Channel::Channel(const std::string &name)
     : _name(name), _inviteOnly(false), _topicLocked(true),
       _hasKey(false), _hasLimit(false), _limit(0)
@@ -39,7 +65,7 @@ bool Channel::hasMember(const std::string &nick) const
 {
     for (std::map<int, Client *>::const_iterator it = _members.begin();
          it != _members.end(); ++it)
-        if (it->second->getNick() == nick)
+        if (ircNamesEqual(it->second->getNick(), nick))
             return true;
     return false;
 }
@@ -53,7 +79,7 @@ Client *Channel::getMemberByNick(const std::string &nick) const
 {
     for (std::map<int, Client *>::const_iterator it = _members.begin();
          it != _members.end(); ++it)
-        if (it->second->getNick() == nick)
+        if (ircNamesEqual(it->second->getNick(), nick))
             return it->second;
     return NULL;
 }
@@ -67,6 +93,7 @@ bool Channel::isOperator(int fd) const { return _operators.count(fd) > 0; }
 /* ── Invite list ─────────────────────────────────────────────────────── */
 
 void Channel::addInvited(int fd)       { _invited.insert(fd); }
+void Channel::removeInvited(int fd)    { _invited.erase(fd); }
 bool Channel::isInvited(int fd) const  { return _invited.count(fd) > 0; }
 
 /* ── Modes ───────────────────────────────────────────────────────────── */

@@ -1,4 +1,5 @@
 ircserv
 *.o
 tests/parser_tests
+tests/integration_tests
 .DS_Store

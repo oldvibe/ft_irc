@@ -33,6 +33,7 @@ public:
 
     // Invite list
     void    addInvited(int fd);
+    void    removeInvited(int fd);
     bool    isInvited(int fd) const;
 
     // Modes

@@ -32,12 +32,14 @@ namespace Reply
     std::string tooManyChannels    (const std::string &server, const std::string &nick, const std::string &chan);
     std::string noRecipient        (const std::string &server, const std::string &nick);
     std::string noTextToSend       (const std::string &server, const std::string &nick);
+    std::string noOrigin           (const std::string &server, const std::string &nick);
     std::string unknownCommand     (const std::string &server, const std::string &nick, const std::string &cmd);
     std::string noMotd             (const std::string &server, const std::string &nick);
-    std::string erroneousNickname  (const std::string &server, const std::string &nick);
-    std::string nicknameInUse      (const std::string &server, const std::string &nick);
+    std::string noNicknameGiven    (const std::string &server, const std::string &nick);
+    std::string erroneousNickname  (const std::string &server, const std::string &nick, const std::string &attempted);
+    std::string nicknameInUse      (const std::string &server, const std::string &nick, const std::string &attempted);
     std::string notOnChannel       (const std::string &server, const std::string &nick, const std::string &chan);
-    std::string userOnChannel      (const std::string &server, const std::string &nick, const std::string &chan);
+    std::string userOnChannel      (const std::string &server, const std::string &nick, const std::string &target, const std::string &chan);
     std::string notRegistered      (const std::string &server, const std::string &nick);
     std::string needMoreParams     (const std::string &server, const std::string &nick, const std::string &cmd);
     std::string alreadyRegistered  (const std::string &server, const std::string &nick);

@@ -7,6 +7,7 @@ int main(int ac, char **argv)
         if (ac != 3)
             throw NetworkServer::ArgumentNumberException();
         NetworkServer server(argv);
+        server.run();
     }
     catch (const std::exception &e)
     {

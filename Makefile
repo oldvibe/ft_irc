@@ -1,31 +1,43 @@
-CXX= c++
-RM= rm -rf
-CXX_FLAGS= -Wall -Wextra -Werror --std=c++98
+NAME := ircserv
 
-SRC= main.cpp \
+CXX := c++
+CXXFLAGS := -Wall -Wextra -Werror -pedantic -std=c++98
+CPPFLAGS := -I. -Iinc
+RM := rm -f
+
+SOURCES := main.cpp \
+	Client.cpp \
+	Channel.cpp \
+	Commands.cpp \
+	Replies.cpp \
+	CommandExecutor.cpp \
+	srcs/irc-parser.cpp \
+	srcs/irc-buffer-manager.cpp \
+	srcs/irc-protocol.cpp \
 	srcs/network-server.cpp \
 	srcs/network-serverGS.cpp
 
-OBJ= $(SRC:.cpp=.o)
+OBJECTS := $(SOURCES:.cpp=.o)
+HEADERS := $(wildcard *.hpp inc/*.hpp)
 
-HEADER= inc/network-server.hpp
+.PHONY: all clean fclean re test
 
-NAME= ircserv
+all: $(NAME)
 
-all: ${NAME}
+$(NAME): $(OBJECTS)
+	$(CXX) $(CXXFLAGS) $(OBJECTS) -o $@
 
-${NAME}: ${OBJ}
-	${CXX} ${CXX_FLAGS} ${OBJ} -o ${NAME}
+%.o: %.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c $< -o $@
 
-%.o: %.cpp ${HEADER}
-	${CXX} ${CXX_FLAGS} -c $< -o $@
+test:
+	$(MAKE) -C tests test
 
 clean:
-	${RM} ${OBJ}
+	$(RM) $(OBJECTS)
+	$(MAKE) -C tests clean
 
 fclean: clean
-	${RM} ${NAME}
+	$(RM) $(NAME)
 
 re: fclean all
-
-.PHONY: all clean fclean re

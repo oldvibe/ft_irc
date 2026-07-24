@@ -96,6 +96,11 @@ std::string noTextToSend(const std::string &server, const std::string &nick)
     return make(server, "412", nick, ":No text to send");
 }
 
+std::string noOrigin(const std::string &server, const std::string &nick)
+{
+    return make(server, "409", nick, ":No origin specified");
+}
+
 std::string unknownCommand(const std::string &server, const std::string &nick, const std::string &cmd)
 {
     return make(server, "421", nick, cmd + " :Unknown command");
@@ -106,14 +111,21 @@ std::string noMotd(const std::string &server, const std::string &nick)
     return make(server, "422", nick, ":MOTD File is missing");
 }
 
-std::string erroneousNickname(const std::string &server, const std::string &nick)
+std::string noNicknameGiven(const std::string &server, const std::string &nick)
 {
-    return make(server, "432", nick, nick + " :Erroneous nickname");
+    return make(server, "431", nick, ":No nickname given");
 }
 
-std::string nicknameInUse(const std::string &server, const std::string &nick)
+std::string erroneousNickname(const std::string &server, const std::string &nick,
+                              const std::string &attempted)
 {
-    return make(server, "433", nick, nick + " :Nickname is already in use");
+    return make(server, "432", nick, attempted + " :Erroneous nickname");
+}
+
+std::string nicknameInUse(const std::string &server, const std::string &nick,
+                          const std::string &attempted)
+{
+    return make(server, "433", nick, attempted + " :Nickname is already in use");
 }
 
 std::string notOnChannel(const std::string &server, const std::string &nick, const std::string &chan)
@@ -121,9 +133,10 @@ std::string notOnChannel(const std::string &server, const std::string &nick, con
     return make(server, "442", nick, chan + " :You're not on that channel");
 }
 
-std::string userOnChannel(const std::string &server, const std::string &nick, const std::string &chan)
+std::string userOnChannel(const std::string &server, const std::string &nick,
+                          const std::string &target, const std::string &chan)
 {
-    return make(server, "443", nick, nick + " " + chan + " :is already on channel");
+    return make(server, "443", nick, target + " " + chan + " :is already on channel");
 }
 
 std::string notRegistered(const std::string &server, const std::string &nick)

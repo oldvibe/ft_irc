@@ -10,14 +10,14 @@ static void handle_sigint(int)
 void signal_setup()
 {
     struct sigaction ignore_pipe;
-    ignore_pipe.__sigaction_u.__sa_handler = SIG_IGN;
+    ignore_pipe.sa_handler = SIG_IGN;
     ignore_pipe.sa_flags = 0;
     sigemptyset(&ignore_pipe.sa_mask);
     if (sigaction(SIGPIPE, &ignore_pipe, NULL) == -1)
         std::cerr << "sigaction occurred an error" << std::endl;
 
     struct sigaction handle_int;
-    handle_int.__sigaction_u.__sa_handler = handle_sigint;
+    handle_int.sa_handler = handle_sigint;
     handle_int.sa_flags = 0;
     sigemptyset(&handle_int.sa_mask);
     if (sigaction(SIGINT, &handle_int, NULL) == -1)

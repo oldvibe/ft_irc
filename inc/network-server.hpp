@@ -6,6 +6,7 @@
 #include "irc-protocol.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -88,9 +89,12 @@ private:
     CommandExecutor _commandExecutor;
     IrcCommandDispatcher _dispatcher;
 
+    static volatile sig_atomic_t _stopRequested;
+
     NetworkServer(const NetworkServer &);
     NetworkServer &operator=(const NetworkServer &);
 
+    static void handleStopSignal(int signalNumber);
     void parseInput(char **argv);
     void setServerAddress(void);
     void createServerSocket(void);

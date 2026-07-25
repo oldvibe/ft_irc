@@ -8,6 +8,13 @@
 #include <fcntl.h>
 #include <set>
 
+volatile sig_atomic_t NetworkServer::_stopRequested = 0;
+
+void NetworkServer::handleStopSignal(int)
+{
+    _stopRequested = 1;
+}
+
 void NetworkServer::parseInput(char **argv)
 {
     char *end = NULL;
@@ -397,15 +404,21 @@ void NetworkServer::checkEvents(void)
 
 void NetworkServer::pollClients(void)
 {
-    while (true)
+    while (!_stopRequested)
     {
         const int result = poll(_pollFds, _pollCount, -1);
         if (result < 0)
         {
             if (errno == EINTR)
+            {
+                if (_stopRequested)
+                    break;
                 continue;
+            }
             throw ServerException("ERROR: poll() failed: " + std::string(std::strerror(errno)));
         }
+        if (_stopRequested)
+            break;
         checkEvents();
     }
 }
@@ -432,7 +445,11 @@ NetworkServer::NetworkServer(char **argv)
 {
     parseInput(argv);
     _commandExecutor.bindAll(_dispatcher);
-    std::signal(SIGPIPE, SIG_IGN);
+    _stopRequested = 0;
+    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR
+        || std::signal(SIGINT, &NetworkServer::handleStopSignal) == SIG_ERR
+        || std::signal(SIGTERM, &NetworkServer::handleStopSignal) == SIG_ERR)
+        throw ServerException("ERROR: signal setup failed");
     try
     {
         createServerSocket();

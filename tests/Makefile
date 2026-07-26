@@ -2,7 +2,7 @@ CXX := c++
 CXXFLAGS := -Wall -Wextra -Werror -pedantic -std=c++98
 CPPFLAGS := -I.. -I../inc
 
-NAMES := parser_tests integration_tests
+NAMES := parser_tests integration_tests network_compat_tests
 
 PARSER_SOURCES := parser_tests.cpp \
 	../srcs/irc-parser.cpp \
@@ -19,6 +19,18 @@ INTEGRATION_SOURCES := integration_tests.cpp \
 	../srcs/irc-buffer-manager.cpp \
 	../srcs/irc-protocol.cpp
 
+NETWORK_COMPAT_SOURCES := network_compat_tests.cpp \
+	../Client.cpp \
+	../Channel.cpp \
+	../Commands.cpp \
+	../Replies.cpp \
+	../CommandExecutor.cpp \
+	../srcs/irc-parser.cpp \
+	../srcs/irc-buffer-manager.cpp \
+	../srcs/irc-protocol.cpp \
+	../srcs/network-server.cpp \
+	../srcs/network-serverGS.cpp
+
 PARSER_HEADERS := ../inc/irc-message.hpp \
 	../inc/irc-parser.hpp \
 	../inc/irc-buffer-manager.hpp \
@@ -33,6 +45,9 @@ INTEGRATION_HEADERS := $(PARSER_HEADERS) \
 	../Replies.hpp \
 	../CommandExecutor.hpp
 
+NETWORK_COMPAT_HEADERS := $(INTEGRATION_HEADERS) \
+	../inc/network-server.hpp
+
 .PHONY: all test clean re
 
 all: $(NAMES)
@@ -43,9 +58,13 @@ parser_tests: $(PARSER_SOURCES) $(PARSER_HEADERS)
 integration_tests: $(INTEGRATION_SOURCES) $(INTEGRATION_HEADERS)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(INTEGRATION_SOURCES) -o $@
 
+network_compat_tests: $(NETWORK_COMPAT_SOURCES) $(NETWORK_COMPAT_HEADERS)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(NETWORK_COMPAT_SOURCES) -o $@
+
 test: $(NAMES)
 	./parser_tests
 	./integration_tests
+	./network_compat_tests
 
 clean:
 	rm -f $(NAMES)

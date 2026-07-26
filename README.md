@@ -14,6 +14,7 @@ NetworkServer -> IrcProtocol -> IrcBufferManager -> IrcParser
 ```
 
 - [Guide pas à pas du parseur](docs/PARSER_GUIDE_STEP_BY_STEP.md)
+- [Guide de compatibilité du moteur réseau](docs/NETWORK_ENGINE_COMPATIBILITY.md)
 - [Flowchart Mermaid complet](docs/FT_IRC_COMPLETE_FLOWCHART.mmd)
 - [Contrat d'intégration du parseur](PARSER_INTEGRATION.md)
 

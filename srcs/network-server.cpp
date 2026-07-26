@@ -1,277 +1,365 @@
 #include "../inc/network-server.hpp"
-#include "../Client.hpp"
 #include "../Channel.hpp"
+#include "../Client.hpp"
 #include "../Replies.hpp"
 
 #include <arpa/inet.h>
-#include <csignal>
+#include <ctime>
 #include <fcntl.h>
 #include <set>
+#include <signal.h>
 
-volatile sig_atomic_t NetworkServer::_stopRequested = 0;
+volatile sig_atomic_t NetworkServer::stop_signal = 0;
 
-void NetworkServer::handleStopSignal(int)
+static void handle_sigint(int)
 {
-    _stopRequested = 1;
+    NetworkServer::stop_signal = 1;
 }
 
-void NetworkServer::parseInput(char **argv)
+void signal_setup(void)
 {
-    char *end = NULL;
+    NetworkServer::stop_signal = 0;
+
+    struct sigaction ignore_pipe;
+    std::memset(&ignore_pipe, 0, sizeof(ignore_pipe));
+    ignore_pipe.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_pipe.sa_mask);
+    if (sigaction(SIGPIPE, &ignore_pipe, NULL) == -1)
+        throw NetworkServer::ServerException(
+            "ERROR: SIGPIPE setup failed: "
+            + std::string(std::strerror(errno)));
+
+    struct sigaction handle_stop;
+    std::memset(&handle_stop, 0, sizeof(handle_stop));
+    handle_stop.sa_handler = handle_sigint;
+    sigemptyset(&handle_stop.sa_mask);
+    if (sigaction(SIGINT, &handle_stop, NULL) == -1
+        || sigaction(SIGTERM, &handle_stop, NULL) == -1)
+        throw NetworkServer::ServerException(
+            "ERROR: stop signal setup failed: "
+            + std::string(std::strerror(errno)));
+}
+
+void NetworkServer::parse_input(char **argv)
+{
+    char *endptr = NULL;
 
     errno = 0;
-    const long value = std::strtol(argv[1], &end, 10);
-    if (errno == ERANGE || end == argv[1] || *end != '\0'
-        || value < 1 || value > 65535)
+    const long temp_port = std::strtol(argv[1], &endptr, 10);
+    if (errno == ERANGE || endptr == argv[1] || *endptr != '\0'
+        || temp_port < 1 || temp_port > 65535)
         throw PortInputException();
-    _port = static_cast<int>(value);
-    _password = argv[2];
-    if (_password.empty())
+    port = static_cast<int>(temp_port);
+    password = argv[2];
+    if (password.empty())
         throw PasswordInputException();
 }
 
-void NetworkServer::setServerAddress(void)
+void NetworkServer::server_socket(void)
 {
-    std::memset(&_serverAddress, 0, sizeof(_serverAddress));
-    _serverAddress.sin_family = AF_INET;
-    _serverAddress.sin_port = htons(_port);
-    _serverAddress.sin_addr.s_addr = htonl(INADDR_ANY);
-    _serverAddressLength = sizeof(_serverAddress);
-}
-
-void NetworkServer::createServerSocket(void)
-{
-    _listenFd = socket(AF_INET, SOCK_STREAM, 0);
-    if (_listenFd == -1)
-        throw ServerException("ERROR: socket() failed: " + std::string(std::strerror(errno)));
-
-    int enabled = 1;
-    if (setsockopt(_listenFd, SOL_SOCKET, SO_REUSEADDR,
-                   &enabled, sizeof(enabled)) == -1)
-        throw ServerException("ERROR: setsockopt() failed: " + std::string(std::strerror(errno)));
-
-    if (fcntl(_listenFd, F_SETFL, O_NONBLOCK) == -1)
-        throw ServerException("ERROR: fcntl() failed: " + std::string(std::strerror(errno)));
-
-    setServerAddress();
-    if (bind(_listenFd, reinterpret_cast<struct sockaddr *>(&_serverAddress),
-             _serverAddressLength) == -1)
-        throw ServerException("ERROR: bind() failed: " + std::string(std::strerror(errno)));
-    if (listen(_listenFd, BACKLOG) == -1)
-        throw ServerException("ERROR: listen() failed: " + std::string(std::strerror(errno)));
-
-    std::memset(_pollFds, 0, sizeof(_pollFds));
-    _pollFds[0].fd = _listenFd;
-    _pollFds[0].events = POLLIN;
-    _pollCount = 1;
-}
-
-void NetworkServer::acceptClient(void)
-{
-    struct sockaddr_in peer;
-    socklen_t peerLength = sizeof(peer);
-    const int clientFd = accept(_listenFd,
-        reinterpret_cast<struct sockaddr *>(&peer), &peerLength);
-
-    // A new poll cycle must happen before another accept attempt.
-    if (clientFd == -1)
+    if (Listening_Socket_Fd != -1)
         return;
-    if (_pollCount >= MAX_POLL_FDS)
+
+    Listening_Socket_Fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (Listening_Socket_Fd == -1)
+        throw SocketCreationException();
+
+    int option_v = 1;
+    if (setsockopt(Listening_Socket_Fd, SOL_SOCKET, SO_REUSEADDR,
+                   &option_v, sizeof(option_v)) == -1)
+        throw SetSocketOptionError();
+    if (fcntl(Listening_Socket_Fd, F_SETFL, O_NONBLOCK) == -1)
+        throw SocketCreationException();
+
+    SetServerInfosStruct();
+    if (bind(Listening_Socket_Fd,
+             reinterpret_cast<struct sockaddr *>(&server_infos),
+             server_infos_len) == -1)
+        throw BindException();
+    if (listen(Listening_Socket_Fd, BACKLOG) == -1)
+        throw ListenException();
+
+    Clients_Poll_Fds.clear();
+    Poll_Vector_Insert(Listening_Socket_Fd);
+}
+
+void NetworkServer::Poll_Vector_Insert(int socket_fd)
+{
+    if (Clients_Poll_Fds.size() >= MAX_CLIENTS)
+        throw FullPollException();
+
+    struct pollfd new_element;
+    new_element.fd = socket_fd;
+    new_element.events = POLLIN;
+    new_element.revents = 0;
+    Clients_Poll_Fds.push_back(new_element);
+}
+
+void NetworkServer::print_logs(int client_fd, int flag)
+{
+    const std::time_t raw_time = std::time(NULL);
+    const struct tm *time_info = std::localtime(&raw_time);
+    char log_buffer[22];
+
+    if (time_info != NULL)
+        std::strftime(log_buffer, sizeof(log_buffer),
+                      "[%Y-%m-%d %H:%M:%S]", time_info);
+    else
+        std::strcpy(log_buffer, "[unknown time]");
+
+    std::map<int, std::string>::const_iterator found
+        = usersXinfos.find(client_fd);
+    const std::string ip = found == usersXinfos.end()
+        ? "unknown" : found->second;
+    const char *message = flag
+        ? " - Connection established"
+        : " - Connection closed";
+    std::cout << "[" << ip << "] " << log_buffer
+              << message << std::endl;
+}
+
+void NetworkServer::process_new_client(void)
+{
+    client_infos_len = sizeof(client_infos);
+    const int client_fd = accept(
+        Listening_Socket_Fd,
+        reinterpret_cast<struct sockaddr *>(&client_infos),
+        &client_infos_len);
+
+    // One listener readiness event permits exactly one accept call.
+    if (client_fd == -1)
+        return;
+    if (Clients_Poll_Fds.size() >= MAX_CLIENTS)
     {
-        close(clientFd);
+        close(client_fd);
         return;
     }
-    if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1)
+    if (fcntl(client_fd, F_SETFL, O_NONBLOCK) == -1)
     {
-        close(clientFd);
+        close(client_fd);
+        return;
+    }
+
+    char ip_address[INET_ADDRSTRLEN];
+    const char *converted = inet_ntop(AF_INET, &client_infos.sin_addr,
+                                      ip_address, sizeof(ip_address));
+    if (converted == NULL)
+    {
+        close(client_fd);
         return;
     }
 
     Client *client = NULL;
-    bool clientInserted = false;
+    bool client_inserted = false;
     try
     {
-        client = new Client(clientFd, this);
-        const char *address = inet_ntoa(peer.sin_addr);
-        const std::string hostname = address ? address : "unknown";
-        client->setHostname(hostname);
-        if (!_clients.insert(std::make_pair(clientFd, client)).second)
+        client = new Client(client_fd, this);
+        client->setHostname(ip_address);
+        if (!clients.insert(std::make_pair(client_fd, client)).second)
             throw ServerException("ERROR: duplicate client descriptor");
-        clientInserted = true;
-        if (!_peerAddresses.insert(std::make_pair(clientFd, hostname)).second)
+        client_inserted = true;
+        if (!usersXinfos.insert(
+                std::make_pair(client_fd, std::string(ip_address))).second)
             throw ServerException("ERROR: duplicate peer descriptor");
+        Poll_Vector_Insert(client_fd);
     }
     catch (...)
     {
-        if (clientInserted)
-            _clients.erase(clientFd);
-        _peerAddresses.erase(clientFd);
+        if (client_inserted)
+            clients.erase(client_fd);
+        usersXinfos.erase(client_fd);
         delete client;
-        close(clientFd);
+        close(client_fd);
         throw;
     }
-
-    _pollFds[_pollCount].fd = clientFd;
-    _pollFds[_pollCount].events = POLLIN;
-    _pollFds[_pollCount].revents = 0;
-    ++_pollCount;
+    print_logs(client_fd, 1);
 }
 
-std::string NetworkServer::replyTarget(const Client &client) const
+std::string NetworkServer::reply_target(const Client &client) const
 {
     return client.getNick().empty() ? "*" : client.getNick();
 }
 
-bool NetworkServer::deferClose(nfds_t index, int clientFd)
+bool NetworkServer::defer_close(unsigned int &Poll_Fds_Index,
+                                int sockclient_fd)
 {
-    _closingClients.insert(clientFd);
-    _pollFds[index].events &= static_cast<short>(~POLLIN);
+    closing_clients.insert(sockclient_fd);
+    Clients_Poll_Fds[Poll_Fds_Index].events
+        &= static_cast<short>(~POLLIN);
     std::map<int, std::string>::const_iterator pending
-        = _pendingWrites.find(clientFd);
-    if (pending == _pendingWrites.end() || pending->second.empty())
+        = pending_writes.find(sockclient_fd);
+    if (pending == pending_writes.end() || pending->second.empty())
     {
-        disconnectClient(index, clientFd, "Connection closed", true);
+        disconnected_client(Poll_Fds_Index, sockclient_fd,
+                            "Connection closed", true);
         return false;
     }
-    _pollFds[index].events |= POLLOUT;
+    Clients_Poll_Fds[Poll_Fds_Index].events |= POLLOUT;
     return true;
 }
 
-bool NetworkServer::readClient(nfds_t index, int clientFd)
+bool NetworkServer::process_existing_client(
+    unsigned int &Poll_Fds_Index, int sockclient_fd)
 {
-    char buffer[READ_SIZE];
-    const ssize_t count = recv(clientFd, buffer, sizeof(buffer), 0);
+    char buffer[readsize];
+    const ssize_t bytes_readed = recv(sockclient_fd, buffer,
+                                      sizeof(buffer), 0);
 
-    // A new poll cycle must happen before another receive attempt.
-    if (count == 0)
-        return deferClose(index, clientFd);
-    if (count < 0)
+    // One client readiness event permits exactly one recv call.
+    if (bytes_readed == 0)
+        return !defer_close(Poll_Fds_Index, sockclient_fd);
+    if (bytes_readed < 0)
     {
-        disconnectClient(index, clientFd, "Read error", true);
-        return false;
+        disconnected_client(Poll_Fds_Index, sockclient_fd,
+                            "Read error", true);
+        return true;
     }
 
-    ClientMap::iterator clientIt = _clients.find(clientFd);
-    if (clientIt == _clients.end())
+    ClientMap::iterator client_found = clients.find(sockclient_fd);
+    if (client_found == clients.end())
     {
-        disconnectClient(index, clientFd, "Internal state error", false);
-        return false;
+        disconnected_client(Poll_Fds_Index, sockclient_fd,
+                            "Internal state error", false);
+        return true;
     }
 
-    IrcProtocolResult result = _protocol.consume(
-        clientFd, buffer, static_cast<std::size_t>(count));
-    Client &client = *clientIt->second;
-    for (std::vector<IrcMessage>::const_iterator it = result.messages.begin();
-         it != result.messages.end(); ++it)
+    IrcProtocolResult result = protocol.consume(
+        sockclient_fd, buffer, static_cast<std::size_t>(bytes_readed));
+    Client &client = *client_found->second;
+    for (std::vector<IrcMessage>::const_iterator message
+             = result.messages.begin();
+         message != result.messages.end(); ++message)
     {
-        if (!_dispatcher.dispatch(_commandExecutor, client, *it))
-            client.sendMsg(Reply::unknownCommand(_serverName,
-                                                  replyTarget(client),
-                                                  it->command));
+        if (!dispatcher.dispatch(command_executor, client, *message))
+            client.sendMsg(Reply::unknownCommand(
+                server_name, reply_target(client), message->command));
         if (client.shouldDisconnect())
         {
-            disconnectClient(index, clientFd, client.getQuitReason(), true);
-            return false;
+            disconnected_client(Poll_Fds_Index, sockclient_fd,
+                                client.getQuitReason(), true);
+            return true;
         }
     }
 
     if (result.oversizedLines != 0)
-        client.sendMsg(":" + _serverName + " 417 " + replyTarget(client)
+        client.sendMsg(":" + server_name + " 417 "
+                       + reply_target(client)
                        + " :Input line was too long");
-    return true;
+    return false;
 }
 
-void NetworkServer::queueMessage(int clientFd, const std::string &message)
+void NetworkServer::send_response(int sockclient_fd,
+                                  const std::string &response)
 {
-    if (message.empty() || _clients.find(clientFd) == _clients.end())
+    if (response.empty() || clients.find(sockclient_fd) == clients.end())
         return;
-    std::string &pending = _pendingWrites[clientFd];
-    if (message.size() > MAX_PENDING_WRITE
-        || pending.size() > MAX_PENDING_WRITE - message.size())
+
+    std::string &pending = pending_writes[sockclient_fd];
+    if (response.size() > MAX_PENDING_WRITE
+        || pending.size() > MAX_PENDING_WRITE - response.size())
     {
-        _overflowClients.insert(clientFd);
+        overflow_clients.insert(sockclient_fd);
         return;
     }
-    pending += message;
-    for (nfds_t i = 1; i < _pollCount; ++i)
+    pending += response;
+    for (unsigned int index = 1;
+         index < Clients_Poll_Fds.size(); ++index)
     {
-        if (_pollFds[i].fd == clientFd)
+        if (Clients_Poll_Fds[index].fd == sockclient_fd)
         {
-            _pollFds[i].events |= POLLOUT;
+            Clients_Poll_Fds[index].events |= POLLOUT;
             return;
         }
     }
 }
 
-bool NetworkServer::flushClient(nfds_t index, int clientFd)
+void NetworkServer::queueMessage(int client_fd,
+                                 const std::string &message)
 {
-    std::map<int, std::string>::iterator pending = _pendingWrites.find(clientFd);
-    if (pending == _pendingWrites.end() || pending->second.empty())
-    {
-        _pollFds[index].events &= static_cast<short>(~POLLOUT);
-        if (_closingClients.count(clientFd) != 0)
-        {
-            disconnectClient(index, clientFd, "Connection closed", true);
-            return false;
-        }
-        return true;
-    }
-
-    const std::size_t request = pending->second.size() < WRITE_SIZE
-        ? pending->second.size() : WRITE_SIZE;
-    const ssize_t count = send(clientFd, pending->second.data(), request, 0);
-
-    // A new poll cycle must happen before another send attempt.
-    if (count <= 0)
-    {
-        disconnectClient(index, clientFd, "Write error", true);
-        return false;
-    }
-    pending->second.erase(0, static_cast<std::size_t>(count));
-    if (!pending->second.empty())
-        return true;
-    _pendingWrites.erase(pending);
-    _pollFds[index].events &= static_cast<short>(~POLLOUT);
-    if (_closingClients.count(clientFd) != 0)
-    {
-        disconnectClient(index, clientFd, "Connection closed", true);
-        return false;
-    }
-    return true;
+    send_response(client_fd, message);
 }
 
-void NetworkServer::disconnectOverflowClients(void)
+void NetworkServer::flush_pending_writes(
+    unsigned int &Poll_Fds_Index, int sockclient_fd)
 {
-    while (!_overflowClients.empty())
+    std::map<int, std::string>::iterator pending
+        = pending_writes.find(sockclient_fd);
+    if (pending == pending_writes.end() || pending->second.empty())
     {
-        const int clientFd = *_overflowClients.begin();
-        _overflowClients.erase(_overflowClients.begin());
-        for (nfds_t index = 1; index < _pollCount; ++index)
+        Clients_Poll_Fds[Poll_Fds_Index].events
+            &= static_cast<short>(~POLLOUT);
+        if (closing_clients.count(sockclient_fd) != 0)
         {
-            if (_pollFds[index].fd == clientFd)
+            disconnected_client(Poll_Fds_Index, sockclient_fd,
+                                "Connection closed", true);
+            return;
+        }
+        return;
+    }
+
+    const std::size_t requested_size
+        = pending->second.size() < WRITE_SIZE
+        ? pending->second.size() : WRITE_SIZE;
+    const ssize_t bytes_sent = send(sockclient_fd,
+                                    pending->second.data(),
+                                    requested_size, 0);
+
+    // One writable readiness event permits exactly one send call.
+    if (bytes_sent <= 0)
+    {
+        disconnected_client(Poll_Fds_Index, sockclient_fd,
+                            "Write error", true);
+        return;
+    }
+
+    pending->second.erase(0, static_cast<std::size_t>(bytes_sent));
+    if (!pending->second.empty())
+        return;
+
+    pending_writes.erase(pending);
+    Clients_Poll_Fds[Poll_Fds_Index].events
+        &= static_cast<short>(~POLLOUT);
+    if (closing_clients.count(sockclient_fd) != 0)
+    {
+        disconnected_client(Poll_Fds_Index, sockclient_fd,
+                            "Connection closed", true);
+        return;
+    }
+}
+
+void NetworkServer::disconnect_overflow_clients(void)
+{
+    while (!overflow_clients.empty())
+    {
+        const int client_fd = *overflow_clients.begin();
+        overflow_clients.erase(overflow_clients.begin());
+        for (unsigned int Poll_Fds_Index = 1;
+             Poll_Fds_Index < Clients_Poll_Fds.size();
+             ++Poll_Fds_Index)
+        {
+            if (Clients_Poll_Fds[Poll_Fds_Index].fd == client_fd)
             {
-                disconnectClient(index, clientFd,
-                                 "Output queue limit exceeded", true);
+                disconnected_client(Poll_Fds_Index, client_fd,
+                                    "Output queue limit exceeded", true);
                 break;
             }
         }
     }
 }
 
-void NetworkServer::removePollFd(nfds_t index)
+void NetworkServer::disconnected_client(
+    unsigned int &Poll_Fds_Index, int sockclient_fd)
 {
-    for (nfds_t i = index; i + 1 < _pollCount; ++i)
-        _pollFds[i] = _pollFds[i + 1];
-    if (_pollCount != 0)
-        --_pollCount;
-    std::memset(&_pollFds[_pollCount], 0, sizeof(_pollFds[_pollCount]));
+    disconnected_client(Poll_Fds_Index, sockclient_fd,
+                        "Connection closed", true);
 }
 
-void NetworkServer::disconnectClient(nfds_t index, int clientFd,
-                                     const std::string &reason, bool announce)
+void NetworkServer::disconnected_client(
+    unsigned int &Poll_Fds_Index, int sockclient_fd,
+    const std::string &reason, bool announce)
 {
-    ClientMap::iterator found = _clients.find(clientFd);
-    if (found != _clients.end())
+    ClientMap::iterator found = clients.find(sockclient_fd);
+    if (found != clients.end())
     {
         Client *client = found->second;
         const std::vector<Channel *> joined = client->getChannels();
@@ -279,164 +367,203 @@ void NetworkServer::disconnectClient(nfds_t index, int clientFd,
 
         if (announce && !client->getNick().empty())
         {
-            for (std::vector<Channel *>::const_iterator ch = joined.begin();
-                 ch != joined.end(); ++ch)
+            for (std::vector<Channel *>::const_iterator channel
+                     = joined.begin();
+                 channel != joined.end(); ++channel)
             {
-                const std::map<int, Client *> &members = (*ch)->getMembers();
-                for (std::map<int, Client *>::const_iterator member = members.begin();
+                const std::map<int, Client *> &members
+                    = (*channel)->getMembers();
+                for (std::map<int, Client *>::const_iterator member
+                         = members.begin();
                      member != members.end(); ++member)
                 {
-                    if (member->first != clientFd)
+                    if (member->first != sockclient_fd)
                         recipients.insert(member->first);
                 }
             }
             const std::string message = ":" + client->getPrefix()
-                + " QUIT :" + (reason.empty() ? "Connection closed" : reason);
+                + " QUIT :"
+                + (reason.empty() ? "Connection closed" : reason);
             for (std::set<int>::const_iterator fd = recipients.begin();
                  fd != recipients.end(); ++fd)
             {
-                ClientMap::iterator recipient = _clients.find(*fd);
-                if (recipient != _clients.end())
+                ClientMap::iterator recipient = clients.find(*fd);
+                if (recipient != clients.end())
                     recipient->second->sendMsg(message);
             }
         }
 
-        for (std::vector<Channel *>::const_iterator ch = joined.begin();
-             ch != joined.end(); ++ch)
+        for (std::vector<Channel *>::const_iterator channel
+                 = joined.begin();
+             channel != joined.end(); ++channel)
         {
-            Channel *channel = *ch;
-            channel->removeMember(client);
-            client->leaveChannel(channel);
-            if (channel->isEmpty())
+            Channel *current_channel = *channel;
+            current_channel->removeMember(client);
+            client->leaveChannel(current_channel);
+            if (current_channel->isEmpty())
             {
-                for (ChannelMap::iterator item = _channels.begin();
-                     item != _channels.end(); ++item)
+                for (ChannelMap::iterator item = channels.begin();
+                     item != channels.end(); ++item)
                 {
-                    if (item->second == channel)
+                    if (item->second == current_channel)
                     {
-                        _channels.erase(item);
+                        channels.erase(item);
                         break;
                     }
                 }
-                delete channel;
+                delete current_channel;
             }
         }
-        for (ChannelMap::iterator ch = _channels.begin(); ch != _channels.end(); ++ch)
-            ch->second->removeInvited(clientFd);
+        for (ChannelMap::iterator channel = channels.begin();
+             channel != channels.end(); ++channel)
+            channel->second->removeInvited(sockclient_fd);
 
-        _clients.erase(found);
+        clients.erase(found);
         delete client;
     }
 
-    _protocol.removeClient(clientFd);
-    _peerAddresses.erase(clientFd);
-    _pendingWrites.erase(clientFd);
-    _closingClients.erase(clientFd);
-    _overflowClients.erase(clientFd);
-    close(clientFd);
-    removePollFd(index);
+    protocol.removeClient(sockclient_fd);
+    print_logs(sockclient_fd, 0);
+    usersXinfos.erase(sockclient_fd);
+    pending_writes.erase(sockclient_fd);
+    closing_clients.erase(sockclient_fd);
+    overflow_clients.erase(sockclient_fd);
+    close(sockclient_fd);
+
+    if (Poll_Fds_Index < Clients_Poll_Fds.size()
+        && Clients_Poll_Fds[Poll_Fds_Index].fd == sockclient_fd)
+    {
+        Clients_Poll_Fds.erase(
+            Clients_Poll_Fds.begin() + Poll_Fds_Index);
+        return;
+    }
+    for (std::vector<pollfd>::iterator item
+             = Clients_Poll_Fds.begin();
+         item != Clients_Poll_Fds.end(); ++item)
+    {
+        if (item->fd == sockclient_fd)
+        {
+            Clients_Poll_Fds.erase(item);
+            return;
+        }
+    }
 }
 
-void NetworkServer::checkEvents(void)
+void NetworkServer::check_revents(void)
 {
-    nfds_t index = 0;
+    unsigned int Poll_Fds_Index = 0;
 
-    while (index < _pollCount)
+    while (Poll_Fds_Index < Clients_Poll_Fds.size())
     {
-        const int fd = _pollFds[index].fd;
-        const short events = _pollFds[index].revents;
+        const int socket_fd = Clients_Poll_Fds[Poll_Fds_Index].fd;
+        const short returned_events
+            = Clients_Poll_Fds[Poll_Fds_Index].revents;
 
-        if (fd == _listenFd)
+        if (socket_fd == Listening_Socket_Fd)
         {
-            if (events & POLLIN)
-                acceptClient();
-            if (events & (POLLERR | POLLHUP | POLLNVAL))
+            if (returned_events & POLLIN)
+                process_new_client();
+            if (returned_events & (POLLERR | POLLHUP | POLLNVAL))
                 throw ServerException("ERROR: listening socket failed");
-            ++index;
+            ++Poll_Fds_Index;
             continue;
         }
 
-        bool alive = true;
-        if (_closingClients.count(fd) == 0 && (events & (POLLIN | POLLHUP)))
-            alive = readClient(index, fd);
-        if (alive && (events & (POLLERR | POLLNVAL)))
+        bool client_is_alive = true;
+        if (closing_clients.count(socket_fd) == 0
+            && (returned_events & (POLLIN | POLLHUP)))
         {
-            disconnectClient(index, fd, "Connection closed", true);
-            alive = false;
+            client_is_alive = !process_existing_client(
+                Poll_Fds_Index, socket_fd);
         }
-        if (alive && (events & POLLOUT))
-            alive = flushClient(index, fd);
-        if (alive)
-            ++index;
+        if (client_is_alive
+            && (returned_events & (POLLERR | POLLNVAL)))
+        {
+            disconnected_client(Poll_Fds_Index, socket_fd,
+                                "Connection closed", true);
+            client_is_alive = false;
+        }
+        if (client_is_alive && (returned_events & POLLOUT))
+        {
+            flush_pending_writes(Poll_Fds_Index, socket_fd);
+            client_is_alive
+                = Poll_Fds_Index < Clients_Poll_Fds.size()
+                && Clients_Poll_Fds[Poll_Fds_Index].fd == socket_fd;
+        }
+        if (client_is_alive)
+            ++Poll_Fds_Index;
     }
-    disconnectOverflowClients();
+    disconnect_overflow_clients();
 }
 
-void NetworkServer::pollClients(void)
+void NetworkServer::poll_clients(void)
 {
-    while (!_stopRequested)
+    if (Listening_Socket_Fd == -1)
+        server_socket();
+
+    while (!stop_signal)
     {
-        const int result = poll(_pollFds, _pollCount, -1);
-        if (result < 0)
+        const int poll_result = poll(
+            &Clients_Poll_Fds[0],
+            static_cast<nfds_t>(Clients_Poll_Fds.size()), -1);
+        if (poll_result < 0)
         {
             if (errno == EINTR)
             {
-                if (_stopRequested)
+                if (stop_signal)
                     break;
                 continue;
             }
-            throw ServerException("ERROR: poll() failed: " + std::string(std::strerror(errno)));
+            throw PollException();
         }
-        if (_stopRequested)
+        if (stop_signal)
             break;
-        checkEvents();
+        check_revents();
     }
 }
 
-void NetworkServer::destroyState(void)
+void NetworkServer::destroy_state(void)
 {
-    while (_pollCount > 1)
-        disconnectClient(1, _pollFds[1].fd, "Server shutting down", false);
-    for (ChannelMap::iterator it = _channels.begin(); it != _channels.end(); ++it)
-        delete it->second;
-    _channels.clear();
-    if (_listenFd != -1)
+    while (Clients_Poll_Fds.size() > 1)
     {
-        close(_listenFd);
-        _listenFd = -1;
+        unsigned int Poll_Fds_Index = 1;
+        disconnected_client(Poll_Fds_Index,
+                            Clients_Poll_Fds[Poll_Fds_Index].fd,
+                            "Server shutting down", false);
     }
-    _pollCount = 0;
+    for (ChannelMap::iterator channel = channels.begin();
+         channel != channels.end(); ++channel)
+        delete channel->second;
+    channels.clear();
+
+    if (Listening_Socket_Fd != -1)
+    {
+        close(Listening_Socket_Fd);
+        Listening_Socket_Fd = -1;
+    }
+    Clients_Poll_Fds.clear();
 }
 
 NetworkServer::NetworkServer(char **argv)
-    : _serverAddressLength(0), _pollCount(0), _listenFd(-1), _port(0),
-      _serverName("ft_irc.local"),
-      _commandExecutor(_clients, _channels, _serverName, _password)
+    : server_infos_len(0), client_infos_len(0),
+      Listening_Socket_Fd(-1), port(0),
+      server_name("ft_irc.local"),
+      command_executor(clients, channels, server_name, password)
 {
-    parseInput(argv);
-    _commandExecutor.bindAll(_dispatcher);
-    _stopRequested = 0;
-    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR
-        || std::signal(SIGINT, &NetworkServer::handleStopSignal) == SIG_ERR
-        || std::signal(SIGTERM, &NetworkServer::handleStopSignal) == SIG_ERR)
-        throw ServerException("ERROR: signal setup failed");
-    try
-    {
-        createServerSocket();
-    }
-    catch (...)
-    {
-        destroyState();
-        throw;
-    }
+    std::memset(&server_infos, 0, sizeof(server_infos));
+    std::memset(&client_infos, 0, sizeof(client_infos));
+    parse_input(argv);
+    command_executor.bindAll(dispatcher);
 }
 
 NetworkServer::~NetworkServer()
 {
-    destroyState();
+    destroy_state();
 }
 
 void NetworkServer::run(void)
 {
-    pollClients();
+    signal_setup();
+    server_socket();
+    poll_clients();
 }

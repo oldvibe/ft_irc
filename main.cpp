@@ -6,12 +6,15 @@ int main(int ac, char **argv)
     {
         if (ac != 3)
             throw NetworkServer::ArgumentNumberException();
-        NetworkServer server(argv);
-        server.run();
+
+        signal_setup();
+        NetworkServer Server(argv);
+        Server.server_socket();
+        Server.poll_clients();
     }
-    catch (const std::exception &e)
+    catch (const std::exception &error)
     {
-        std::cerr << e.what() << '\n';
+        std::cerr << error.what() << '\n';
         return 1;
     }
 }

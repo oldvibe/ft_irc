@@ -19,23 +19,80 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <vector>
 
 #define BACKLOG 128
-#define MAX_POLL_FDS 1024
-#define READ_SIZE 4096
+#define MAX_CLIENTS 1024
+#define readsize 4096
 #define WRITE_SIZE 65536
 #define MAX_PENDING_WRITE 1048576
 
 class NetworkServer : public ClientOutput
 {
+private:
+    // Original network-engine state names are kept as the canonical names.
+    struct sockaddr_in server_infos;
+    socklen_t server_infos_len;
+    struct sockaddr_in client_infos;
+    socklen_t client_infos_len;
+    std::map<int, std::string> usersXinfos;
+    std::map<int, std::string> pending_writes;
+    std::vector<pollfd> Clients_Poll_Fds;
+    int Listening_Socket_Fd;
+    int port;
+    std::string password;
+
+    // Integrated parser and IRC state added around the network engine.
+    std::string server_name;
+    std::set<int> closing_clients;
+    std::set<int> overflow_clients;
+    ClientMap clients;
+    ChannelMap channels;
+    IrcProtocol protocol;
+    CommandExecutor command_executor;
+    IrcCommandDispatcher dispatcher;
+
+    NetworkServer(const NetworkServer &);
+    NetworkServer &operator=(const NetworkServer &);
+
+    bool defer_close(unsigned int &Poll_Fds_Index, int sockclient_fd);
+    void disconnect_overflow_clients(void);
+    void destroy_state(void);
+    std::string reply_target(const Client &client) const;
+
 public:
     explicit NetworkServer(char **argv);
     ~NetworkServer();
 
-    void run(void);
+    static volatile sig_atomic_t stop_signal;
+
+    // Original network-engine public vocabulary.
+    void SetServerInfosStruct(void);
     int GetPort(void) const;
     std::string GetPassword(void) const;
-    void queueMessage(int clientFd, const std::string &message);
+    void get_stopsignal(int value);
+    void parse_input(char **argv);
+    void server_socket(void);
+    void print_logs(int client_fd, int flag);
+    void poll_clients(void);
+    void check_revents(void);
+    void Poll_Vector_Insert(int socket_fd);
+    void flush_pending_writes(unsigned int &Poll_Fds_Index,
+                              int sockclient_fd);
+    void send_response(int sockclient_fd, const std::string &response);
+    void disconnected_client(unsigned int &Poll_Fds_Index,
+                             int sockclient_fd);
+    void disconnected_client(unsigned int &Poll_Fds_Index,
+                             int sockclient_fd,
+                             const std::string &reason,
+                             bool announce);
+    void process_new_client(void);
+    bool process_existing_client(unsigned int &Poll_Fds_Index,
+                                 int sockclient_fd);
+
+    // Adapters required by the integrated ClientOutput and current entry point.
+    void queueMessage(int client_fd, const std::string &message);
+    void run(void);
 
     class ArgumentNumberException : public std::exception
     {
@@ -49,19 +106,28 @@ public:
     class PortInputException : public std::exception
     {
     public:
-        const char *what() const throw() { return "ERROR: invalid port"; }
+        const char *what() const throw()
+        {
+            return "ERROR: invalid port";
+        }
     };
 
     class PasswordInputException : public std::exception
     {
     public:
-        const char *what() const throw() { return "ERROR: invalid password"; }
+        const char *what() const throw()
+        {
+            return "ERROR: invalid password";
+        }
     };
 
     class ServerException : public std::exception
     {
     public:
-        explicit ServerException(const std::string &message) : _message(message) {}
+        explicit ServerException(const std::string &message)
+            : _message(message)
+        {
+        }
         virtual ~ServerException() throw() {}
         const char *what() const throw() { return _message.c_str(); }
 
@@ -69,47 +135,63 @@ public:
         std::string _message;
     };
 
-private:
-    struct sockaddr_in _serverAddress;
-    socklen_t _serverAddressLength;
-    struct pollfd _pollFds[MAX_POLL_FDS];
-    nfds_t _pollCount;
-    int _listenFd;
-    int _port;
-    std::string _password;
-    std::string _serverName;
-
-    std::map<int, std::string> _peerAddresses;
-    std::map<int, std::string> _pendingWrites;
-    std::set<int> _closingClients;
-    std::set<int> _overflowClients;
-    ClientMap _clients;
-    ChannelMap _channels;
-    IrcProtocol _protocol;
-    CommandExecutor _commandExecutor;
-    IrcCommandDispatcher _dispatcher;
-
-    static volatile sig_atomic_t _stopRequested;
-
-    NetworkServer(const NetworkServer &);
-    NetworkServer &operator=(const NetworkServer &);
-
-    static void handleStopSignal(int signalNumber);
-    void parseInput(char **argv);
-    void setServerAddress(void);
-    void createServerSocket(void);
-    void pollClients(void);
-    void checkEvents(void);
-    void acceptClient(void);
-    bool readClient(nfds_t index, int clientFd);
-    bool flushClient(nfds_t index, int clientFd);
-    bool deferClose(nfds_t index, int clientFd);
-    void disconnectOverflowClients(void);
-    void disconnectClient(nfds_t index, int clientFd,
-                          const std::string &reason, bool announce);
-    void removePollFd(nfds_t index);
-    void destroyState(void);
-    std::string replyTarget(const Client &client) const;
+    // Compatibility exception names from the teammate branch.
+    class SocketCreationException : public ServerException
+    {
+    public:
+        SocketCreationException()
+            : ServerException("ERROR: socket creation failed") {}
+    };
+    class SetSocketOptionError : public ServerException
+    {
+    public:
+        SetSocketOptionError()
+            : ServerException("ERROR: setting socket options failed") {}
+    };
+    class BindException : public ServerException
+    {
+    public:
+        BindException() : ServerException("ERROR: bind failed") {}
+    };
+    class ListenException : public ServerException
+    {
+    public:
+        ListenException() : ServerException("ERROR: listen failed") {}
+    };
+    class AcceptException : public ServerException
+    {
+    public:
+        AcceptException() : ServerException("ERROR: accept failed") {}
+    };
+    class PollException : public ServerException
+    {
+    public:
+        PollException() : ServerException("ERROR: poll failed") {}
+    };
+    class InetNtopException : public ServerException
+    {
+    public:
+        InetNtopException()
+            : ServerException("ERROR: inet_ntop failed") {}
+    };
+    class FullPollException : public ServerException
+    {
+    public:
+        FullPollException()
+            : ServerException("ERROR: maximum number of clients reached") {}
+    };
+    class RecvSyscallException : public ServerException
+    {
+    public:
+        RecvSyscallException() : ServerException("ERROR: recv failed") {}
+    };
+    class SendSyscallException : public ServerException
+    {
+    public:
+        SendSyscallException() : ServerException("ERROR: send failed") {}
+    };
 };
+
+void signal_setup(void);
 
 #endif

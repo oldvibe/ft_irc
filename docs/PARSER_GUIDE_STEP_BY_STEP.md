@@ -46,7 +46,7 @@ Read the files in this exact order:
 9. `inc/command-dispatcher.hpp`
 10. `CommandExecutor.hpp`
 11. `CommandExecutor.cpp`
-12. `srcs/network-server.cpp`, especially `readClient()`
+12. `srcs/network-server.cpp`, especially `process_existing_client()`
 13. `tests/integration_tests.cpp`
 
 Why this order? First you learn what the final parsed result looks like. Then
@@ -65,10 +65,10 @@ Line numbers can move after later edits, so remember the function names too.
 | Combine buffer and parser | `srcs/irc-protocol.cpp:7` |
 | Find and call a handler | `inc/command-dispatcher.hpp:35` |
 | Bind all supported commands | `CommandExecutor.cpp:13` |
-| Receive and enter the parser | `srcs/network-server.cpp:153` |
-| Call `_protocol.consume()` | `srcs/network-server.cpp:182` |
-| Dispatch parsed messages | `srcs/network-server.cpp:185` |
-| Erase parser state on disconnect | `srcs/network-server.cpp:361` |
+| Receive and enter the parser | `srcs/network-server.cpp:201` |
+| Call `protocol.consume()` | `srcs/network-server.cpp:229` |
+| Dispatch parsed messages | `srcs/network-server.cpp:236` |
+| Erase parser state on disconnect | `srcs/network-server.cpp:419` |
 | Independent parser examples | `tests/parser_tests.cpp:31` |
 | Full integration harness | `tests/integration_tests.cpp:137` |
 
@@ -80,7 +80,7 @@ The final parser/dispatcher boundary is
 
 At runtime the order is different:
 
-1. `NetworkServer::readClient()` receives raw bytes.
+1. `NetworkServer::process_existing_client()` receives raw bytes.
 2. `IrcProtocol::consume()` accepts those bytes.
 3. `IrcBufferManager::append()` reconstructs complete CRLF lines.
 4. `IrcParser::parseLine()` converts each line into an `IrcMessage`.
@@ -94,7 +94,7 @@ At runtime the order is different:
 ```mermaid
 flowchart TD
     A["poll reports readable client"] --> B["recv returns exact byte count"]
-    B --> C["NetworkServer readClient"]
+    B --> C["NetworkServer process_existing_client"]
     C --> D["IrcProtocol consume"]
     D --> E["IrcBufferManager append"]
     E --> F{"Complete CRLF line?"}
@@ -358,7 +358,7 @@ protocol.removeClient(clientFd);
 
 Otherwise an incomplete command could remain associated with an fd that the OS
 later reuses for a different client. The live server performs this cleanup in
-`NetworkServer::disconnectClient()`.
+`NetworkServer::disconnected_client()`.
 
 ## 9. File 4: `IrcProtocol` joins buffering and parsing
 
@@ -383,10 +383,10 @@ oversizedLines  number of rejected overlong lines
 ```
 
 The `IrcProtocol` object must live for the whole server lifetime. If it were
-created inside `readClient()`, its per-client buffers would disappear after each
+created inside `process_existing_client()`, its buffers would disappear after each
 `recv()` and TCP fragmentation would fail.
 
-In the current server it is correctly stored as the `_protocol` member of
+In the current server it is correctly stored as the `protocol` member of
 `NetworkServer`.
 
 ## 10. File 5: dispatcher
@@ -440,18 +440,18 @@ the business handler.
 
 ## 12. Where the parser enters and leaves the live server
 
-Open `NetworkServer::readClient()` in `srcs/network-server.cpp`.
+Open `NetworkServer::process_existing_client()` in `srcs/network-server.cpp`.
 
 The important entry call is:
 
 ```cpp
-IrcProtocolResult result = _protocol.consume(
-    clientFd, buffer, static_cast<std::size_t>(count));
+IrcProtocolResult result = protocol.consume(
+    sockclient_fd, buffer, static_cast<std::size_t>(bytes_readed));
 ```
 
 Three details are essential:
 
-1. It passes the `clientFd`, so every client has independent buffering.
+1. It passes the `sockclient_fd`, so every client has independent buffering.
 2. It passes the exact positive byte count returned by `recv()`.
 3. It does not use `strlen()`, because received data is not guaranteed to be a
    NUL-terminated C string and may contain invalid NUL bytes that must be
@@ -460,7 +460,7 @@ Three details are essential:
 The exit call is:
 
 ```cpp
-_dispatcher.dispatch(_commandExecutor, client, message);
+dispatcher.dispatch(command_executor, client, *message);
 ```
 
 If dispatch returns `false`, the network layer sends numeric `421` for an
@@ -579,7 +579,7 @@ The parser tests cover:
 output with `FakeClientOutput`.
 
 Study `IntegrationHarness::consume()`. It is a smaller and easier-to-read version
-of the live server's `readClient()` path.
+of the live server's `process_existing_client()` path.
 
 ## 15. Manual test using `nc`
 
@@ -695,8 +695,8 @@ Use this as your final “start to finish” checklist:
 - [ ] I know why `IrcProtocol` must be a long-lived server member.
 - [ ] I can explain the dispatch member-function pointer signature.
 - [ ] I can show how `CommandExecutor` connects Person 2 to Person 3.
-- [ ] I can point to `_protocol.consume()` in `readClient()`.
-- [ ] I can point to `_protocol.removeClient()` in disconnect cleanup.
+- [ ] I can point to `protocol.consume()` in `process_existing_client()`.
+- [ ] I can point to `protocol.removeClient()` in disconnect cleanup.
 - [ ] I can run and explain every parser test.
 - [ ] I can register two real `nc` clients and send a channel message.
 

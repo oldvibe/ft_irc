@@ -1,0 +1,29 @@
+name: IRC server CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build with strict C++98 flags
+        run: make CXX=${{ matrix.compiler }} -j2
+
+      - name: Run parser and business integration tests
+        run: make CXX=${{ matrix.compiler }} test

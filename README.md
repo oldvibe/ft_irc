@@ -5,13 +5,33 @@ Ce document décrit la stratégie de travail en parallèle pour une équipe de 3
 ## Objectif Global
 Créer un serveur IRC non-bloquant gérant plusieurs clients via le multiplexing d'E/S (typiquement `poll()`), sans utiliser de multithreading, en respectant les normes strictes de C++98 et les RFC 1459/2812.
 
+## Flux Intégré Actuel
+
+```text
+NetworkServer -> IrcProtocol -> IrcBufferManager -> IrcParser
+              -> IrcCommandDispatcher -> CommandExecutor -> commande IRC
+              -> ClientOutput -> file de sortie de NetworkServer
+```
+
+- [Guide pas à pas du parseur](docs/PARSER_GUIDE_STEP_BY_STEP.md)
+- [Flowchart Mermaid complet](docs/FT_IRC_COMPLETE_FLOWCHART.mmd)
+- [Contrat d'intégration du parseur](PARSER_INTEGRATION.md)
+
+## Compilation et Tests
+
+```sh
+make
+make test
+./ircserv <port> <mot_de_passe>
+```
+
 ## Répartition des Tâches (3 Personnes en Parallèle)
 
 ### 👤 Personne 1 : Le Moteur Réseau (Network Engine & Core Server)
 Responsable des communications de bas niveau, des sockets et du multiplexing.
 *   **Tâches :**
     *   Création de la classe principale `Server`.
-    *   Initialisation : `socket()`, `bind()`, `listen()`, `setsockopt()` (pour le non-bloquant).
+    *   Initialisation : `socket()`, `setsockopt()`, `fcntl(fd, F_SETFL, O_NONBLOCK)`, `bind()` et `listen()`.
     *   Gestion de la boucle principale avec `poll()` (ou `select()`, `epoll()`, `kqueue()`).
     *   Acceptation des nouvelles connexions avec `accept()`.
     *   Réception (`recv()`) des données brutes des clients.
@@ -30,7 +50,7 @@ Responsable de l'assemblage des données TCP fragmentées et de l'interprétatio
 ### 👤 Personne 3 : La Logique Métier (State, Channels, Users & Commands)
 Responsable des règles de l'IRC, des canaux, et de l'exécution des commandes.
 *   **Tâches :**
-    *   Création de la classe `Client` (ou `User`) : Stocker le FD, le nickname, le username, le buffer incomplet du client, l'état d'authentification, etc.
+    *   Création de la classe `Client` (ou `User`) : Stocker le FD, le nickname, le username, l'état d'authentification et les canaux rejoints.
     *   Création de la classe `Channel` : Stocker le nom, le topic, les clients membres, les opérateurs, les modes (`+i`, `+t`, `+k`, `+o`, `+l`).
     *   Implémentation logique des commandes exigées par le sujet :
         *   Connexion : `PASS`, `NICK`, `USER`

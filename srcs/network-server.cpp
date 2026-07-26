@@ -66,68 +66,55 @@ void NetworkServer::createServerSocket(void)
     _pollCount = 1;
 }
 
-void NetworkServer::acceptClients(void)
+void NetworkServer::acceptClient(void)
 {
-    while (true)
+    struct sockaddr_in peer;
+    socklen_t peerLength = sizeof(peer);
+    const int clientFd = accept(_listenFd,
+        reinterpret_cast<struct sockaddr *>(&peer), &peerLength);
+
+    // A new poll cycle must happen before another accept attempt.
+    if (clientFd == -1)
+        return;
+    if (_pollCount >= MAX_POLL_FDS)
     {
-        struct sockaddr_in peer;
-        socklen_t peerLength = sizeof(peer);
-        const int clientFd = accept(_listenFd,
-            reinterpret_cast<struct sockaddr *>(&peer), &peerLength);
-
-        if (clientFd == -1)
-        {
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-                return;
-            if (errno == EINTR || errno == ECONNABORTED
-#ifdef EPROTO
-                || errno == EPROTO
-#endif
-            )
-                continue;
-            throw ServerException("ERROR: accept() failed: " + std::string(std::strerror(errno)));
-        }
-        if (_pollCount >= MAX_POLL_FDS)
-        {
-            close(clientFd);
-            continue;
-        }
-
-        if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1)
-        {
-            close(clientFd);
-            continue;
-        }
-
-        Client *client = NULL;
-        bool clientInserted = false;
-        try
-        {
-            client = new Client(clientFd, this);
-            const char *address = inet_ntoa(peer.sin_addr);
-            const std::string hostname = address ? address : "unknown";
-            client->setHostname(hostname);
-            if (!_clients.insert(std::make_pair(clientFd, client)).second)
-                throw ServerException("ERROR: duplicate client descriptor");
-            clientInserted = true;
-            if (!_peerAddresses.insert(std::make_pair(clientFd, hostname)).second)
-                throw ServerException("ERROR: duplicate peer descriptor");
-        }
-        catch (...)
-        {
-            if (clientInserted)
-                _clients.erase(clientFd);
-            _peerAddresses.erase(clientFd);
-            delete client;
-            close(clientFd);
-            throw;
-        }
-
-        _pollFds[_pollCount].fd = clientFd;
-        _pollFds[_pollCount].events = POLLIN;
-        _pollFds[_pollCount].revents = 0;
-        ++_pollCount;
+        close(clientFd);
+        return;
     }
+    if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1)
+    {
+        close(clientFd);
+        return;
+    }
+
+    Client *client = NULL;
+    bool clientInserted = false;
+    try
+    {
+        client = new Client(clientFd, this);
+        const char *address = inet_ntoa(peer.sin_addr);
+        const std::string hostname = address ? address : "unknown";
+        client->setHostname(hostname);
+        if (!_clients.insert(std::make_pair(clientFd, client)).second)
+            throw ServerException("ERROR: duplicate client descriptor");
+        clientInserted = true;
+        if (!_peerAddresses.insert(std::make_pair(clientFd, hostname)).second)
+            throw ServerException("ERROR: duplicate peer descriptor");
+    }
+    catch (...)
+    {
+        if (clientInserted)
+            _clients.erase(clientFd);
+        _peerAddresses.erase(clientFd);
+        delete client;
+        close(clientFd);
+        throw;
+    }
+
+    _pollFds[_pollCount].fd = clientFd;
+    _pollFds[_pollCount].events = POLLIN;
+    _pollFds[_pollCount].revents = 0;
+    ++_pollCount;
 }
 
 std::string NetworkServer::replyTarget(const Client &client) const
@@ -150,56 +137,47 @@ bool NetworkServer::deferClose(nfds_t index, int clientFd)
     return true;
 }
 
-bool NetworkServer::readClient(nfds_t index, int clientFd, bool peerHangup)
+bool NetworkServer::readClient(nfds_t index, int clientFd)
 {
-    std::size_t received = 0;
+    char buffer[READ_SIZE];
+    const ssize_t count = recv(clientFd, buffer, sizeof(buffer), 0);
 
-    while (received < IO_BUDGET)
+    // A new poll cycle must happen before another receive attempt.
+    if (count == 0)
+        return deferClose(index, clientFd);
+    if (count < 0)
     {
-        char buffer[READ_SIZE];
-        const ssize_t count = recv(clientFd, buffer, sizeof(buffer), 0);
-
-        if (count == 0)
-            return deferClose(index, clientFd);
-        if (count < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-                return peerHangup ? deferClose(index, clientFd) : true;
-            disconnectClient(index, clientFd, "Read error", true);
-            return false;
-        }
-        received += static_cast<std::size_t>(count);
-
-        ClientMap::iterator clientIt = _clients.find(clientFd);
-        if (clientIt == _clients.end())
-        {
-            disconnectClient(index, clientFd, "Internal state error", false);
-            return false;
-        }
-
-        IrcProtocolResult result = _protocol.consume(
-            clientFd, buffer, static_cast<std::size_t>(count));
-        Client &client = *clientIt->second;
-        for (std::vector<IrcMessage>::const_iterator it = result.messages.begin();
-             it != result.messages.end(); ++it)
-        {
-            if (!_dispatcher.dispatch(_commandExecutor, client, *it))
-                client.sendMsg(Reply::unknownCommand(_serverName,
-                                                      replyTarget(client),
-                                                      it->command));
-            if (client.shouldDisconnect())
-            {
-                disconnectClient(index, clientFd, client.getQuitReason(), true);
-                return false;
-            }
-        }
-
-        if (result.oversizedLines != 0)
-            client.sendMsg(":" + _serverName + " 417 " + replyTarget(client)
-                           + " :Input line was too long");
+        disconnectClient(index, clientFd, "Read error", true);
+        return false;
     }
+
+    ClientMap::iterator clientIt = _clients.find(clientFd);
+    if (clientIt == _clients.end())
+    {
+        disconnectClient(index, clientFd, "Internal state error", false);
+        return false;
+    }
+
+    IrcProtocolResult result = _protocol.consume(
+        clientFd, buffer, static_cast<std::size_t>(count));
+    Client &client = *clientIt->second;
+    for (std::vector<IrcMessage>::const_iterator it = result.messages.begin();
+         it != result.messages.end(); ++it)
+    {
+        if (!_dispatcher.dispatch(_commandExecutor, client, *it))
+            client.sendMsg(Reply::unknownCommand(_serverName,
+                                                  replyTarget(client),
+                                                  it->command));
+        if (client.shouldDisconnect())
+        {
+            disconnectClient(index, clientFd, client.getQuitReason(), true);
+            return false;
+        }
+    }
+
+    if (result.oversizedLines != 0)
+        client.sendMsg(":" + _serverName + " 417 " + replyTarget(client)
+                       + " :Input line was too long");
     return true;
 }
 
@@ -239,25 +217,17 @@ bool NetworkServer::flushClient(nfds_t index, int clientFd)
         return true;
     }
 
-    std::size_t written = 0;
-    while (!pending->second.empty() && written < IO_BUDGET)
+    const std::size_t request = pending->second.size() < WRITE_SIZE
+        ? pending->second.size() : WRITE_SIZE;
+    const ssize_t count = send(clientFd, pending->second.data(), request, 0);
+
+    // A new poll cycle must happen before another send attempt.
+    if (count <= 0)
     {
-        const std::size_t available = IO_BUDGET - written;
-        const std::size_t request = pending->second.size() < available
-            ? pending->second.size() : available;
-        const ssize_t count = send(clientFd, pending->second.data(),
-                                   request, 0);
-        if (count > 0)
-        {
-            pending->second.erase(0, static_cast<std::size_t>(count));
-            written += static_cast<std::size_t>(count);
-            continue;
-        }
-        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
-            return true;
         disconnectClient(index, clientFd, "Write error", true);
         return false;
     }
+    pending->second.erase(0, static_cast<std::size_t>(count));
     if (!pending->second.empty())
         return true;
     _pendingWrites.erase(pending);
@@ -379,7 +349,7 @@ void NetworkServer::checkEvents(void)
         if (fd == _listenFd)
         {
             if (events & POLLIN)
-                acceptClients();
+                acceptClient();
             if (events & (POLLERR | POLLHUP | POLLNVAL))
                 throw ServerException("ERROR: listening socket failed");
             ++index;
@@ -388,7 +358,7 @@ void NetworkServer::checkEvents(void)
 
         bool alive = true;
         if (_closingClients.count(fd) == 0 && (events & (POLLIN | POLLHUP)))
-            alive = readClient(index, fd, (events & POLLHUP) != 0);
+            alive = readClient(index, fd);
         if (alive && (events & (POLLERR | POLLNVAL)))
         {
             disconnectClient(index, fd, "Connection closed", true);

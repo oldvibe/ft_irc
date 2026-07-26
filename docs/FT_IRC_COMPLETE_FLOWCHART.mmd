@@ -28,25 +28,23 @@ flowchart TB
         direction TB
         N_POLL["poll waits for events<br/>listening fd plus every client fd"]:::network
         N_READY{"Which ready fd<br/>and revents?"}:::network
-        N_ACCEPT["Listening fd has POLLIN<br/>accept new connection"]:::network
+        N_ACCEPT["Listening fd has POLLIN<br/>make exactly one accept call"]:::network
         N_CLIENT_NB["Set accepted client socket<br/>to O_NONBLOCK"]:::network
         N_ADD["Create server-side Client<br/>and add fd to poll container"]:::network
         N_CLIENT_EVENT{"Client revents?"}:::network
-        N_RECV["POLLIN<br/>recv into raw byte array"]:::network
+        N_RECV["POLLIN or POLLHUP<br/>make exactly one recv call"]:::network
         N_RECV_RESULT{"recv result?"}:::network
         N_EXACT["Pass client fd, raw pointer<br/>and exact bytes_readed count"]:::network
-        N_AGAIN["EAGAIN or EWOULDBLOCK<br/>nothing fatal; return to poll"]:::network
-        N_NET_FATAL["EOF, fatal recv error,<br/>POLLERR, POLLHUP or POLLNVAL"]:::error
-        N_NO_BLOCK["Never recv from a client unless poll<br/>reported it readable<br/>Never use one loop or thread per client"]:::note
+        N_NET_FATAL["Zero or negative recv result,<br/>POLLERR or POLLNVAL"]:::error
+        N_NO_BLOCK["One readiness event allows one socket call<br/>return to poll before another accept, recv, or send"]:::note
 
         S_POLLFD --> N_POLL --> N_READY
         N_READY -->|Listening POLLIN| N_ACCEPT --> N_CLIENT_NB --> N_ADD --> N_POLL
         N_READY -->|Client fd| N_CLIENT_EVENT
-        N_CLIENT_EVENT -->|POLLIN| N_RECV --> N_RECV_RESULT
+        N_CLIENT_EVENT -->|POLLIN or POLLHUP| N_RECV --> N_RECV_RESULT
         N_RECV_RESULT -->|Bytes greater than zero| N_EXACT
-        N_RECV_RESULT -->|EAGAIN or EWOULDBLOCK| N_AGAIN --> N_POLL
-        N_RECV_RESULT -->|Zero or fatal error| N_NET_FATAL
-        N_CLIENT_EVENT -->|Error or hangup| N_NET_FATAL
+        N_RECV_RESULT -->|Zero or negative| N_NET_FATAL
+        N_CLIENT_EVENT -->|POLLERR or POLLNVAL| N_NET_FATAL
         N_POLL -.-> N_NO_BLOCK
     end
 
@@ -299,8 +297,8 @@ flowchart TB
         O_ERASE["Erase only bytes actually sent"]:::output
         O_EMPTY{"Output queue empty?"}:::output
         O_DISABLE["Disable POLLOUT"]:::output
-        O_KEEP["Partial send, EAGAIN or EWOULDBLOCK<br/>retain unsent suffix for next POLLOUT"]:::output
-        O_FATAL["Fatal send error"]:::error
+        O_KEEP["Partial send<br/>retain unsent suffix for next POLLOUT"]:::output
+        O_FATAL["Zero or negative send result"]:::error
         O_SYMMETRY["Input: bytes to buffer to lines to message<br/>Output: handler to formatted bytes<br/>to queue to partial send"]:::note
 
         D_UNKNOWN --> O_FORMAT
@@ -312,11 +310,10 @@ flowchart TB
         O_FORMAT --> O_QUEUE --> D_NEXT
         D_NEXT --> D_BATCH
         N_CLIENT_EVENT -->|POLLOUT| O_SEND --> O_SEND_RESULT
-        O_SEND_RESULT -->|Bytes sent| O_ERASE --> O_EMPTY
+        O_SEND_RESULT -->|Positive byte count| O_ERASE --> O_EMPTY
         O_EMPTY -->|Yes| O_DISABLE --> N_POLL
         O_EMPTY -->|No| O_KEEP --> N_POLL
-        O_SEND_RESULT -->|EAGAIN or EWOULDBLOCK| O_KEEP
-        O_SEND_RESULT -->|Fatal| O_FATAL
+        O_SEND_RESULT -->|Zero or negative| O_FATAL
         O_FORMAT -.-> O_SYMMETRY
     end
 
@@ -342,7 +339,7 @@ flowchart TB
         Q_CRLF["Why CRLF?<br/>It is the IRC application-message delimiter<br/>No execution before the complete delimiter"]:::note
         Q_TRAILING["Why is hello world one parameter?<br/>A leading colon makes all remaining text<br/>one trailing parameter"]:::note
         Q_SYNTAX["Syntax versus semantics<br/>Parser checks structure<br/>handlers check registration, state and permission"]:::note
-        Q_QUEUE["Why queue output?<br/>Non-blocking send can be partial<br/>or return EAGAIN"]:::note
+        Q_QUEUE["Why queue output?<br/>Non-blocking send can be partial<br/>the suffix waits for a later POLLOUT"]:::note
         Q_LOCAL["Does localhost affect parsing?<br/>No; it selects a network destination<br/>parsing begins after bytes arrive"]:::note
         Q_MALFORMED["Malformed input affects only its sender<br/>never index missing parameters<br/>never crash the event loop"]:::note
         Q_CLEAN["Disconnect in many channels?<br/>central cleanup removes every membership<br/>and stale reference safely"]:::note

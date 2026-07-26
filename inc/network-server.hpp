@@ -23,7 +23,7 @@
 #define BACKLOG 128
 #define MAX_POLL_FDS 1024
 #define READ_SIZE 4096
-#define IO_BUDGET 65536
+#define WRITE_SIZE 65536
 #define MAX_PENDING_WRITE 1048576
 
 class NetworkServer : public ClientOutput
@@ -100,8 +100,8 @@ private:
     void createServerSocket(void);
     void pollClients(void);
     void checkEvents(void);
-    void acceptClients(void);
-    bool readClient(nfds_t index, int clientFd, bool peerHangup);
+    void acceptClient(void);
+    bool readClient(nfds_t index, int clientFd);
     bool flushClient(nfds_t index, int clientFd);
     bool deferClose(nfds_t index, int clientFd);
     void disconnectOverflowClients(void);

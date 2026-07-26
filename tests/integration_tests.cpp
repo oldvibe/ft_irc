@@ -256,6 +256,22 @@ static void testProtocolRegistrationAndDispatch()
     CHECK(h.output.lines(10).empty());
 }
 
+static void testPreRegistrationCommandsUseStarTarget()
+{
+    IntegrationHarness h;
+    Client &pending = h.addClient(13);
+
+    CHECK(h.consume(13,
+        "JOIN #too-early\r\nPRIVMSG #too-early :not registered\r\n"));
+    CHECK(h.lastDispatched() == 2);
+    CHECK(!pending.isRegistered());
+    CHECK(h.channels.empty());
+    CHECK(h.output.lines(13).size() == 2);
+    CHECK(h.output.countContaining(
+        13, ":irc.test 451 * :You have not registered\r\n") == 2);
+    CHECK(h.output.allLinesUseCrlf(13));
+}
+
 static void testChannelsMessagesModesAndQuit()
 {
     IntegrationHarness h;
@@ -313,6 +329,12 @@ static void testChannelsMessagesModesAndQuit()
     CHECK(h.output.contains(20, " MODE #room +itkl secret-key 2\r\n"));
     CHECK(h.output.contains(21, " MODE #room +itkl secret-key 2\r\n"));
 
+    h.output.clearAll();
+    CHECK(h.consume(20, "MODE #room\r\n"));
+    CHECK(h.output.contains(
+        20, ":irc.test 324 Alice #room +itkl * 2\r\n"));
+    CHECK(!h.output.contains(20, "secret-key"));
+
     CHECK(h.consume(20, "MODE #room +o Bob\r\n"));
     CHECK(room->isOperator(21));
     CHECK(h.consume(21, "MODE #room -i\r\n"));
@@ -323,10 +345,115 @@ static void testChannelsMessagesModesAndQuit()
     CHECK(bob.getQuitReason() == "gone away");
 }
 
+static void testChannelOperatorCommands()
+{
+    IntegrationHarness h;
+    Client &alice = h.addClient(30);
+    Client &bob = h.addClient(31);
+    Client &charlie = h.addClient(32);
+
+    registerPassNickUser(h, alice, "Alice", "alice");
+    registerPassNickUser(h, bob, "Bob", "bob");
+    registerPassNickUser(h, charlie, "Charlie", "charlie");
+    h.output.clearAll();
+
+    CHECK(h.consume(30, "JOIN #staff\r\n"));
+    CHECK(h.consume(31, "JOIN #staff\r\n"));
+    ChannelMap::iterator staffIt = h.channels.find("#staff");
+    CHECK(staffIt != h.channels.end());
+    if (staffIt == h.channels.end())
+        return;
+
+    Channel *staff = staffIt->second;
+    CHECK(staff->isOperator(30));
+    CHECK(!staff->isOperator(31));
+    CHECK(staff->isTopicLocked());
+
+    h.output.clearAll();
+    CHECK(h.consume(31, "TOPIC #staff :not allowed\r\n"));
+    CHECK(staff->getTopic().empty());
+    CHECK(h.output.contains(
+        31, ":irc.test 482 Bob #staff :You're not channel operator\r\n"));
+    CHECK(h.output.lines(30).empty());
+
+    h.output.clearAll();
+    CHECK(h.consume(31, "INVITE Charlie #staff\r\n"));
+    CHECK(!staff->isInvited(32));
+    CHECK(h.output.contains(
+        31, ":irc.test 482 Bob #staff :You're not channel operator\r\n"));
+    CHECK(h.output.lines(32).empty());
+
+    h.output.clearAll();
+    CHECK(h.consume(31, "KICK #staff Alice :not allowed\r\n"));
+    CHECK(staff->hasMember(30));
+    CHECK(staff->hasMember(31));
+    CHECK(h.output.contains(
+        31, ":irc.test 482 Bob #staff :You're not channel operator\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(30, "TOPIC #staff :Correction ready\r\n"));
+    CHECK(staff->getTopic() == "Correction ready");
+    CHECK(h.output.contains(
+        30, ":Alice!alice@localhost TOPIC #staff :Correction ready\r\n"));
+    CHECK(h.output.contains(
+        31, ":Alice!alice@localhost TOPIC #staff :Correction ready\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(31, "TOPIC #staff\r\n"));
+    CHECK(h.output.contains(
+        31, ":irc.test 332 Bob #staff :Correction ready\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(30, "MODE #staff +i\r\n"));
+    CHECK(staff->isInviteOnly());
+    CHECK(h.consume(32, "JOIN #staff\r\n"));
+    CHECK(!staff->hasMember(32));
+    CHECK(!charlie.isInChannel("#staff"));
+    CHECK(h.output.contains(
+        32, ":irc.test 473 Charlie #staff :Cannot join channel (+i)\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(30, "INVITE Charlie #staff\r\n"));
+    CHECK(staff->isInvited(32));
+    CHECK(h.output.contains(
+        30, ":irc.test 341 Alice Charlie #staff\r\n"));
+    CHECK(h.output.contains(
+        32, ":Alice!alice@localhost INVITE Charlie :#staff\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(32, "JOIN #staff\r\n"));
+    CHECK(staff->hasMember(32));
+    CHECK(charlie.isInChannel("#staff"));
+    CHECK(!staff->isInvited(32));
+
+    h.output.clearAll();
+    CHECK(h.consume(31, "KICK #staff Charlie :not allowed\r\n"));
+    CHECK(staff->hasMember(32));
+    CHECK(h.output.contains(
+        31, ":irc.test 482 Bob #staff :You're not channel operator\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(30, "KICK #staff Charlie :review complete\r\n"));
+    CHECK(!staff->hasMember(32));
+    CHECK(!charlie.isInChannel("#staff"));
+    CHECK(h.output.contains(
+        32, ":Alice!alice@localhost KICK #staff Charlie :review complete\r\n"));
+    CHECK(h.output.contains(
+        31, ":Alice!alice@localhost KICK #staff Charlie :review complete\r\n"));
+
+    h.output.clearAll();
+    CHECK(h.consume(32, "JOIN #staff\r\n"));
+    CHECK(!staff->hasMember(32));
+    CHECK(h.output.contains(
+        32, ":irc.test 473 Charlie #staff :Cannot join channel (+i)\r\n"));
+}
+
 int main()
 {
     testProtocolRegistrationAndDispatch();
+    testPreRegistrationCommandsUseStarTarget();
     testChannelsMessagesModesAndQuit();
+    testChannelOperatorCommands();
 
     if (gFailures != 0)
     {

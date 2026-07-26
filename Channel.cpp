@@ -119,7 +119,7 @@ std::string Channel::getModeString() const
 
     if (_inviteOnly)  modes += 'i';
     if (_topicLocked) modes += 't';
-    if (_hasKey)      { modes += 'k'; params += " " + _key; }
+    if (_hasKey)      { modes += 'k'; params += " *"; }
     if (_hasLimit)    {
         modes += 'l';
         std::ostringstream oss;

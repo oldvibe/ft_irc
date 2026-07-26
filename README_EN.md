@@ -6,6 +6,26 @@ This document outlines the parallel work strategy for a 3-person team on the `ft
 
 Build a non-blocking IRC server handling multiple clients through I/O multiplexing (typically `poll()`), without using multithreading, while strictly following C++98 standards and RFC 1459/2812.
 
+## Current Integrated Flow
+
+```text
+NetworkServer -> IrcProtocol -> IrcBufferManager -> IrcParser
+              -> IrcCommandDispatcher -> CommandExecutor -> command handler
+              -> ClientOutput -> NetworkServer output queue
+```
+
+- [Parser step-by-step guide](docs/PARSER_GUIDE_STEP_BY_STEP.md)
+- [Complete Mermaid architecture flowchart](docs/FT_IRC_COMPLETE_FLOWCHART.mmd)
+- [Parser integration contract](PARSER_INTEGRATION.md)
+
+## Build and Verify
+
+```sh
+make
+make test
+./ircserv <port> <password>
+```
+
 ## Task Distribution (3 People in Parallel)
 
 ### 👤 Person 1: Network Engine & Core Server
@@ -14,7 +34,7 @@ Responsible for low-level communications, sockets, and multiplexing.
 
 - **Tasks:**
   - Create the main `Server` class.
-  - Initialization: `socket()`, `bind()`, `listen()`, `setsockopt()` (for non-blocking mode).
+  - Initialization: `socket()`, `setsockopt()`, `fcntl(fd, F_SETFL, O_NONBLOCK)`, `bind()`, and `listen()`.
   - Manage the main loop using `poll()` (or `select()`, `epoll()`, `kqueue()`).
   - Accept new connections with `accept()`.
   - Receive (`recv()`) raw data from clients.
@@ -37,7 +57,7 @@ Responsible for reassembling fragmented TCP data and interpreting the IRC protoc
 Responsible for IRC rules, channels, and command execution.
 
 - **Tasks:**
-  - Create the `Client` (or `User`) class: store the FD, nickname, username, the client's incomplete buffer, authentication state, etc.
+  - Create the `Client` (or `User`) class: store the FD, nickname, username, authentication state, and joined channels.
   - Create the `Channel` class: store the name, topic, member clients, operators, and modes (`+i`, `+t`, `+k`, `+o`, `+l`).
   - Implement the logic for the commands required by the subject:
     - Connection: `PASS`, `NICK`, `USER`

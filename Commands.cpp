@@ -282,7 +282,7 @@ void cmd_join(Client &client, const std::vector<std::string> &args,
               const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {
@@ -375,7 +375,7 @@ void cmd_part(Client &client, const std::vector<std::string> &args,
               const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {
@@ -415,7 +415,7 @@ void cmd_topic(Client &client, const std::vector<std::string> &args,
                const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {
@@ -462,7 +462,7 @@ void cmd_names(Client &client, const std::vector<std::string> &args,
                const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {
@@ -498,7 +498,7 @@ void cmd_privmsg(Client &client, const std::vector<std::string> &args,
                  const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {
@@ -544,7 +544,7 @@ void cmd_kick(Client &client, const std::vector<std::string> &args,
               const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     // KICK #channel nick [:reason]
@@ -594,7 +594,7 @@ void cmd_invite(Client &client, const std::vector<std::string> &args,
                 const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.size() < 2 || args[0].empty() || args[1].empty()) {
@@ -642,7 +642,7 @@ void cmd_mode(Client &client, const std::vector<std::string> &args,
               const std::string &server, const std::string &)
 {
     if (!client.isRegistered()) {
-        client.sendMsg(Reply::notRegistered(server, client.getNick()));
+        client.sendMsg(Reply::notRegistered(server, replyTarget(client)));
         return;
     }
     if (args.empty() || args[0].empty()) {

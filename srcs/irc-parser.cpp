@@ -4,8 +4,7 @@ IrcParseResult::IrcParseResult() : success(false), error(IRC_PARSE_EMPTY_LINE) {
 
 bool IrcParser::isAsciiLetter(char value)
 {
-    return (value >= 'A' && value <= 'Z')
-        || (value >= 'a' && value <= 'z');
+    return (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z');
 }
 
 bool IrcParser::isAsciiDigit(char value)
@@ -45,8 +44,7 @@ std::string IrcParser::normalizeCommand(const std::string &command)
     {
         if (normalized[index] >= 'a' && normalized[index] <= 'z')
         {
-            normalized[index] = static_cast<char>(normalized[index]
-                                                  - 'a' + 'A');
+            normalized[index] = static_cast<char>(normalized[index] - 'a' + 'A');
         }
     }
     return normalized;

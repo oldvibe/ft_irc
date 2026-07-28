@@ -2,7 +2,7 @@
 #define COMMAND_EXECUTOR_HPP
 
 #include "Commands.hpp"
-#include "inc/command-dispatcher.hpp"
+#include "command-dispatcher.hpp"
 
 class CommandExecutor
 {

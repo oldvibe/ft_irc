@@ -1,5 +1,8 @@
 #include "../inc/Client.hpp"
 #include "../inc/Channel.hpp"
+
+#include "../inc/ClientOutput.hpp"
+
 #include <algorithm>
 
 namespace
@@ -103,7 +106,7 @@ void Client::leaveChannel(Channel *ch)
 
 bool Client::isInChannel(const std::string &name) const
 {
-    for (size_t i = 0; i < _channels.size(); ++i)
+    for (std::size_t i = 0; i < _channels.size(); ++i)
         if (ircNamesEqual(_channels[i]->getName(), name))
             return true;
     return false;

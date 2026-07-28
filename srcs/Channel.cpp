@@ -1,5 +1,6 @@
 #include "../inc/Channel.hpp"
 #include "../inc/Client.hpp"
+
 #include <sstream>
 
 namespace
@@ -70,7 +71,7 @@ bool Channel::hasMember(const std::string &nick) const
     return false;
 }
 
-size_t Channel::memberCount() const { return _members.size(); }
+std::size_t Channel::memberCount() const { return _members.size(); }
 bool   Channel::isEmpty()      const { return _members.empty(); }
 
 const std::map<int, Client *> &Channel::getMembers() const { return _members; }
@@ -103,13 +104,13 @@ bool        Channel::isTopicLocked() const { return _topicLocked; }
 bool        Channel::hasKey()        const { return _hasKey; }
 bool        Channel::hasLimit()      const { return _hasLimit; }
 std::string Channel::getKey()        const { return _key; }
-size_t      Channel::getLimit()      const { return _limit; }
+std::size_t Channel::getLimit()      const { return _limit; }
 
 void Channel::setInviteOnly(bool v)          { _inviteOnly   = v; }
 void Channel::setTopicLocked(bool v)         { _topicLocked  = v; }
 void Channel::setKey(const std::string &k)   { _key = k; _hasKey = true; }
 void Channel::unsetKey()                     { _key.clear(); _hasKey = false; }
-void Channel::setLimit(size_t l)             { _limit = l; _hasLimit = true; }
+void Channel::setLimit(std::size_t l)        { _limit = l; _hasLimit = true; }
 void Channel::unsetLimit()                   { _limit = 0; _hasLimit = false; }
 
 std::string Channel::getModeString() const

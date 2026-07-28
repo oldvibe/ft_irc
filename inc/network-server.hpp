@@ -5,20 +5,14 @@
 #include "CommandExecutor.hpp"
 #include "irc-protocol.hpp"
 
-#include <cerrno>
 #include <csignal>
-#include <cstdlib>
-#include <cstring>
 #include <exception>
-#include <iostream>
 #include <map>
 #include <netinet/in.h>
 #include <poll.h>
 #include <set>
 #include <string>
 #include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
 #include <vector>
 
 #define BACKLOG 128

@@ -1,5 +1,4 @@
 #include "../inc/Replies.hpp"
-#include <sstream>
 
 namespace Reply
 {

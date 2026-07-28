@@ -1,6 +1,8 @@
 ircserv
+ft_irc_bot
 *.o
 tests/parser_tests
 tests/integration_tests
 tests/network_compat_tests
 .DS_Store
+*.dSYM/

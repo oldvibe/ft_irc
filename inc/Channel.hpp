@@ -1,8 +1,9 @@
 #ifndef CHANNEL_HPP
 #define CHANNEL_HPP
-#include <string>
+#include <cstddef>
 #include <map>
 #include <set>
+#include <string>
 
 class Client;
 
@@ -22,7 +23,7 @@ public:
     void    removeMember(Client *client);
     bool    hasMember(int fd) const;
     bool    hasMember(const std::string &nick) const;
-    size_t  memberCount() const;
+    std::size_t memberCount() const;
     bool    isEmpty()      const;
     const std::map<int, Client *> &getMembers() const;
     Client *getMemberByNick(const std::string &nick) const;
@@ -43,13 +44,13 @@ public:
     bool        hasKey()         const;
     bool        hasLimit()       const;
     std::string getKey()         const;
-    size_t      getLimit()       const;
+    std::size_t getLimit()       const;
 
     void setInviteOnly(bool v);
     void setTopicLocked(bool v);
     void setKey(const std::string &k);
     void unsetKey();
-    void setLimit(size_t l);
+    void setLimit(std::size_t l);
     void unsetLimit();
 
     // Build mode string for RPL_MYINFO / MODE queries
@@ -71,6 +72,6 @@ private:
     bool        _hasKey;
     std::string _key;
     bool        _hasLimit;
-    size_t      _limit;
+    std::size_t _limit;
 };
 #endif

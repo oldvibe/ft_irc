@@ -448,12 +448,30 @@ static void testChannelOperatorCommands()
         32, ":irc.test 473 Charlie #staff :Cannot join channel (+i)\r\n"));
 }
 
+static void testDccPayloadForwarding()
+{
+    IntegrationHarness h;
+    Client &alice = h.addClient(40);
+    Client &bob = h.addClient(41);
+    const std::string dccSend =
+        "\001DCC SEND example.txt 2130706433 5000 12\001";
+
+    registerPassNickUser(h, alice, "Alice", "alice");
+    registerPassNickUser(h, bob, "Bob", "bob");
+    h.output.clearAll();
+
+    CHECK(h.consume(40, "PRIVMSG Bob :" + dccSend + "\r\n"));
+    CHECK(h.output.contains(
+        41, ":Alice!alice@localhost PRIVMSG Bob :" + dccSend + "\r\n"));
+}
+
 int main()
 {
     testProtocolRegistrationAndDispatch();
     testPreRegistrationCommandsUseStarTarget();
     testChannelsMessagesModesAndQuit();
     testChannelOperatorCommands();
+    testDccPayloadForwarding();
 
     if (gFailures != 0)
     {

@@ -1,5 +1,8 @@
 #include "inc/network-server.hpp"
 
+#include <exception>
+#include <iostream>
+
 int main(int ac, char **argv)
 {
     try

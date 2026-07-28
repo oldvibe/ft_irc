@@ -4,10 +4,15 @@
 #include "../inc/Replies.hpp"
 
 #include <arpa/inet.h>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <iostream>
 #include <set>
 #include <signal.h>
+#include <unistd.h>
 
 volatile sig_atomic_t NetworkServer::stop_signal = 0;
 

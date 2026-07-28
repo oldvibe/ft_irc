@@ -2,11 +2,10 @@
 #include "../inc/Client.hpp"
 #include "../inc/Channel.hpp"
 #include "../inc/Replies.hpp"
-#include <sstream>
-#include <algorithm>
 #include <cctype>
 #include <limits>
 #include <set>
+#include <sstream>
 
 // ─────────────────────────────────────────────────────────────────────
 // Internal helpers

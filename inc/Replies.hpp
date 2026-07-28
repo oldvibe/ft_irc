@@ -1,5 +1,5 @@
-#ifndef REPIELS_HPP
-#define REPIELS_HPP
+#ifndef REPLIES_HPP
+#define REPLIES_HPP
 #include <string>
 
 // All replies return a ready-to-send string (without \r\n — Client::sendMsg adds it).

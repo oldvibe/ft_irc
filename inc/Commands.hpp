@@ -1,5 +1,5 @@
-#ifndef COMMANDEXECUTOR_HPP
-#define COMMANDEXECUTOR_HPP
+#ifndef COMMANDS_HPP
+#define COMMANDS_HPP
 #include <string>
 #include <vector>
 #include <map>

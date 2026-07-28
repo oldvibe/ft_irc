@@ -1,15 +1,15 @@
 #ifndef CLIENT_HPP
 #define CLIENT_HPP
-#include "ClientOutput.hpp"
 #include <string>
 #include <vector>
 
 class Channel;
+class ClientOutput;
 
 class Client
 {
 public:
-    explicit Client(int fd, ClientOutput *output = NULL);
+    explicit Client(int fd, ClientOutput *output = 0);
     ~Client();
 
     // Getters

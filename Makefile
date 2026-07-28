@@ -1,4 +1,5 @@
 NAME := ircserv
+BOT := ft_irc_bot
 
 CXX := c++
 CXXFLAGS := -Wall -Wextra -Werror -pedantic -std=c++98
@@ -19,19 +20,28 @@ SOURCES := main.cpp \
 
 OBJECTS := $(SOURCES:.cpp=.o)
 HEADERS := inc/Client.hpp \
+	inc/ClientOutput.hpp \
 	inc/Channel.hpp \
 	inc/Commands.hpp \
 	inc/Replies.hpp \
 	inc/CommandExecutor.hpp \
+	inc/command-dispatcher.hpp \
+	inc/irc-message.hpp \
 	inc/irc-parser.hpp \
 	inc/irc-buffer-manager.hpp \
 	inc/irc-protocol.hpp \
-	inc/network-server.hpp \
-	inc/network-serverGS.hpp
+	inc/network-server.hpp
 
-.PHONY: all clean fclean re test
+.PHONY: all bonus bot clean fclean re test
 
 all: $(NAME)
+
+bonus: $(BOT)
+
+bot: $(BOT)
+
+$(BOT): bonus/irc_bot.cpp bonus/IrcBot.cpp bonus/IrcBot.hpp
+	$(CXX) $(CXXFLAGS) bonus/irc_bot.cpp bonus/IrcBot.cpp -o $@
 
 $(NAME): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(OBJECTS) -o $@
@@ -47,6 +57,6 @@ clean:
 	$(MAKE) -C tests clean
 
 fclean: clean
-	$(RM) $(NAME)
+	$(RM) $(NAME) $(BOT)
 
 re: fclean all

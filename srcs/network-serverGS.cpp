@@ -1,5 +1,7 @@
 #include "../inc/network-server.hpp"
 
+#include <cstring>
+
 void NetworkServer::SetServerInfosStruct(void)
 {
     std::memset(&server_infos, 0, sizeof(server_infos));

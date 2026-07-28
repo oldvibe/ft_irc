@@ -1,7 +1,7 @@
 #include "../inc/network-server.hpp"
-#include "../Channel.hpp"
-#include "../Client.hpp"
-#include "../Replies.hpp"
+#include "../inc/Channel.hpp"
+#include "../inc/Client.hpp"
+#include "../inc/Replies.hpp"
 
 #include <arpa/inet.h>
 #include <ctime>

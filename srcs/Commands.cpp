@@ -1,7 +1,7 @@
-#include "Commands.hpp"
-#include "Client.hpp"
-#include "Channel.hpp"
-#include "Replies.hpp"
+#include "../inc/Commands.hpp"
+#include "../inc/Client.hpp"
+#include "../inc/Channel.hpp"
+#include "../inc/Replies.hpp"
 #include <sstream>
 #include <algorithm>
 #include <cctype>

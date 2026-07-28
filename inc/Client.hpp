@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CLIENT_HPP
+#define CLIENT_HPP
 #include "ClientOutput.hpp"
 #include <string>
 #include <vector>
@@ -63,3 +64,4 @@ private:
 
     std::vector<Channel *> _channels;
 };
+#endif

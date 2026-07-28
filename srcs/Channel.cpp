@@ -1,5 +1,5 @@
-#include "Channel.hpp"
-#include "Client.hpp"
+#include "../inc/Channel.hpp"
+#include "../inc/Client.hpp"
 #include <sstream>
 
 namespace

@@ -6,11 +6,11 @@ CPPFLAGS := -I. -Iinc
 RM := rm -f
 
 SOURCES := main.cpp \
-	Client.cpp \
-	Channel.cpp \
-	Commands.cpp \
-	Replies.cpp \
-	CommandExecutor.cpp \
+	srcs/Client.cpp \
+	srcs/Channel.cpp \
+	srcs/Commands.cpp \
+	srcs/Replies.cpp \
+	srcs/CommandExecutor.cpp \
 	srcs/irc-parser.cpp \
 	srcs/irc-buffer-manager.cpp \
 	srcs/irc-protocol.cpp \
@@ -18,7 +18,16 @@ SOURCES := main.cpp \
 	srcs/network-serverGS.cpp
 
 OBJECTS := $(SOURCES:.cpp=.o)
-HEADERS := $(wildcard *.hpp inc/*.hpp)
+HEADERS := inc/Client.hpp \
+	inc/Channel.hpp \
+	inc/Commands.hpp \
+	inc/Replies.hpp \
+	inc/CommandExecutor.hpp \
+	inc/irc-parser.hpp \
+	inc/irc-buffer-manager.hpp \
+	inc/irc-protocol.hpp \
+	inc/network-server.hpp \
+	inc/network-serverGS.hpp
 
 .PHONY: all clean fclean re test
 

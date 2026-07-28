@@ -1,8 +1,8 @@
 #ifndef NETWORK_SERVER_HPP
 #define NETWORK_SERVER_HPP
 
-#include "../ClientOutput.hpp"
-#include "../CommandExecutor.hpp"
+#include "ClientOutput.hpp"
+#include "CommandExecutor.hpp"
 #include "irc-protocol.hpp"
 
 #include <cerrno>

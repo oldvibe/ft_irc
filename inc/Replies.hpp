@@ -1,4 +1,5 @@
-#pragma once
+#ifndef REPIELS_HPP
+#define REPIELS_HPP
 #include <string>
 
 // All replies return a ready-to-send string (without \r\n — Client::sendMsg adds it).
@@ -51,3 +52,4 @@ namespace Reply
     std::string userNotInChannel   (const std::string &server, const std::string &nick, const std::string &target, const std::string &chan);
     std::string unknownMode        (const std::string &server, const std::string &nick, char modeChar);
 }
+#endif

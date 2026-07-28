@@ -10,21 +10,21 @@ PARSER_SOURCES := parser_tests.cpp \
 	../srcs/irc-protocol.cpp
 
 INTEGRATION_SOURCES := integration_tests.cpp \
-	../Client.cpp \
-	../Channel.cpp \
-	../Commands.cpp \
-	../Replies.cpp \
-	../CommandExecutor.cpp \
+	../srcs/Client.cpp \
+	../srcs/Channel.cpp \
+	../srcs/Commands.cpp \
+	../srcs/Replies.cpp \
+	../srcs/CommandExecutor.cpp \
 	../srcs/irc-parser.cpp \
 	../srcs/irc-buffer-manager.cpp \
 	../srcs/irc-protocol.cpp
 
 NETWORK_COMPAT_SOURCES := network_compat_tests.cpp \
-	../Client.cpp \
-	../Channel.cpp \
-	../Commands.cpp \
-	../Replies.cpp \
-	../CommandExecutor.cpp \
+	../srcs/Client.cpp \
+	../srcs/Channel.cpp \
+	../srcs/Commands.cpp \
+	../srcs/Replies.cpp \
+	../srcs/CommandExecutor.cpp \
 	../srcs/irc-parser.cpp \
 	../srcs/irc-buffer-manager.cpp \
 	../srcs/irc-protocol.cpp \
@@ -38,12 +38,12 @@ PARSER_HEADERS := ../inc/irc-message.hpp \
 	../inc/command-dispatcher.hpp
 
 INTEGRATION_HEADERS := $(PARSER_HEADERS) \
-	../ClientOutput.hpp \
-	../Client.hpp \
-	../Channel.hpp \
-	../Commands.hpp \
-	../Replies.hpp \
-	../CommandExecutor.hpp
+	../inc/ClientOutput.hpp \
+	../inc/Client.hpp \
+	../inc/Channel.hpp \
+	../inc/Commands.hpp \
+	../inc/Replies.hpp \
+	../inc/CommandExecutor.hpp
 
 NETWORK_COMPAT_HEADERS := $(INTEGRATION_HEADERS) \
 	../inc/network-server.hpp

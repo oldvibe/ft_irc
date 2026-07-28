@@ -1,6 +1,6 @@
-#include "CommandExecutor.hpp"
-#include "Client.hpp"
-#include "Replies.hpp"
+#include "../inc/CommandExecutor.hpp"
+#include "../inc/Client.hpp"
+#include "../inc/Replies.hpp"
 
 CommandExecutor::CommandExecutor(ClientMap &clients, ChannelMap &channels,
                                  const std::string &serverName,

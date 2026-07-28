@@ -1,4 +1,5 @@
-#pragma once
+#ifndef CHANNEL_HPP
+#define CHANNEL_HPP
 #include <string>
 #include <map>
 #include <set>
@@ -72,3 +73,4 @@ private:
     bool        _hasLimit;
     size_t      _limit;
 };
+#endif
